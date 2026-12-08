@@ -10,6 +10,7 @@ from crate_server.musicbrainz import MusicBrainz
 def mb_with(handler):
     mb = MusicBrainz("https://mb.test/ws/2", "test", client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     mb.BACKGROUND_GAP_S = 0.3
+    mb.BACKGROUND_INTERVAL_S = 1.1
     return mb
 
 
@@ -57,3 +58,27 @@ def test_a_busy_musicbrainz_doesnt_hold_the_queue_for_background_retries():
     took = asyncio.run(main())
     assert took < 2.0  # not stuck behind the background retry's back-off
     assert calls[:2] == ["bg", "app"]
+
+
+def test_background_work_doesnt_slip_in_while_the_app_retries():
+    calls = []
+    busy = [2]
+
+    async def handler(req):
+        bg = "arid" in req.url.params.get("query", "")
+        calls.append("bg" if bg else "app")
+        if not bg and busy[0]:
+            busy[0] -= 1
+            return httpx.Response(503)
+        return httpx.Response(200, json={"release-groups": []})
+
+    async def main():
+        mb = mb_with(handler)
+        mb.BACKGROUND_GAP_S = 0.1
+        app = asyncio.create_task(mb.find_release_group("Hammock", "Mysterium"))
+        await asyncio.sleep(0.05)
+        bg = asyncio.create_task(mb.new_release_groups("ar1", "2026-01-01", "2026-12-31"))
+        await asyncio.gather(app, bg)
+
+    asyncio.run(main())
+    assert calls == ["app", "app", "app", "bg"]  # two busy replies and a retry, then the background request

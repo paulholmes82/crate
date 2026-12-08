@@ -29,39 +29,45 @@ class MusicBrainz:
         self._waiting = 0          # requests for the app (searches, album pages) waiting their turn
         self._last_app = -1e9      # when the app last asked for something
 
-    BACKGROUND_GAP_S = 5.0  # background work waits this long after the app's last request
+    BACKGROUND_GAP_S = 5.0       # background work waits this long after the app's last request
+    BACKGROUND_INTERVAL_S = 3.0  # and leaves this long between its own requests
 
     async def _get(self, path: str, params: dict, *, background: bool = False) -> dict:
         """One request at a time, about one a second (MusicBrainz's limit). Background work (the weekly artist
-        check) always lets the app's requests go first, and gives up sooner when MusicBrainz is busy."""
+        check) always lets the app's requests go first, retries included, runs at a third of the rate so the app has
+        room, and gives up sooner when MusicBrainz is busy."""
+        if not background:
+            self._waiting += 1  # held until this request is done, retries and all
+        try:
+            return await self._attempts(path, params, background)
+        finally:
+            if not background:
+                self._waiting -= 1
+                self._last_app = time.monotonic()
+
+    async def _attempts(self, path: str, params: dict, background: bool) -> dict:
         tries = 2 if background else 5
+        gap = self.BACKGROUND_INTERVAL_S if background else 1.1
         r = None
         for attempt in range(tries):
-            if not background:
-                self._waiting += 1
-            try:
-                while True:
-                    if background:
-                        while self._waiting or time.monotonic() - self._last_app < self.BACKGROUND_GAP_S:
-                            await asyncio.sleep(0.5)
-                    await self._lock.acquire()
-                    if background and self._waiting:  # the app arrived while this waited: it goes first
-                        self._lock.release()
-                        await asyncio.sleep(0)
-                        continue
-                    break
-                try:
-                    wait = 1.1 - (time.monotonic() - self._last)
-                    if wait > 0:
-                        await asyncio.sleep(wait)
-                    r = await self.http.get(self.base + path, params={**params, "fmt": "json"})
-                    self._last = time.monotonic()
-                finally:
+            while True:
+                if background:
+                    while self._waiting or time.monotonic() - self._last_app < self.BACKGROUND_GAP_S:
+                        await asyncio.sleep(0.5)
+                await self._lock.acquire()
+                if background and self._waiting:  # the app arrived while this waited: it goes first
                     self._lock.release()
+                    await asyncio.sleep(0)
+                    continue
+                break
+            try:
+                wait = gap - (time.monotonic() - self._last)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                r = await self.http.get(self.base + path, params={**params, "fmt": "json"})
+                self._last = time.monotonic()
             finally:
-                if not background:
-                    self._waiting -= 1
-                    self._last_app = time.monotonic()
+                self._lock.release()
             if r.status_code in (429, 502, 503):  # busy or rate limited: back off, without holding the queue
                 if attempt < tries - 1:
                     await asyncio.sleep(min(2 ** (attempt + 1), 10) * (3 if background else 1))
