@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+
+import httpx
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -97,7 +99,10 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         q = q.strip()
         if len(q) < 2:
             return []
-        return await w.mb.search(q)
+        try:
+            return await w.mb.search(q)
+        except httpx.HTTPError:
+            raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
 
     @app.post("/requests", dependencies=[Depends(auth)], status_code=201)
     def new_request(req: NewRequest, w: Worker = Depends(W)):
