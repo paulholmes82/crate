@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import app.crate.ui.PicksScreen
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.activity.compose.setContent
 import app.crate.push.Push
 import androidx.core.content.ContextCompat
@@ -75,6 +78,7 @@ sealed interface Incoming {
     data class Open(val id: Int) : Incoming
     data class Get(val mbid: String?, val artist: String, val album: String) : Incoming
     data class Search(val text: String) : Incoming
+    data class Picks(val week: String?) : Incoming
 }
 
 fun parse(intent: Intent?): Incoming? {
@@ -92,6 +96,7 @@ fun parse(intent: Intent?): Incoming? {
         "get" -> Incoming.Get(uri.getQueryParameter("mbid"), uri.getQueryParameter("artist").orEmpty(),
             uri.getQueryParameter("album").orEmpty())
         "search" -> uri.getQueryParameter("q")?.let { Incoming.Search(it) }
+        "picks" -> Incoming.Picks(uri.getQueryParameter("week"))
         else -> null
     }
 }
@@ -119,9 +124,11 @@ private object Routes {
     const val SEARCH = "search?q={q}"
     const val DETAIL = "request/{id}"
     const val SETTINGS = "settings"
+    const val PICKS = "picks?week={week}"
+    fun picks(week: String? = null) = if (week == null) "picks" else "picks?week=${Uri.encode(week)}"
     fun search(q: String? = null) = if (q == null) "search" else "search?q=${Uri.encode(q)}"
     fun detail(id: Int) = "request/$id"
-    val TABS = setOf(REQUESTS, SEARCH)
+    val TABS = setOf(REQUESTS, PICKS, SEARCH)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -160,6 +167,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
         when (val i = incoming) {
             is Incoming.Open -> nav.navigate(Routes.detail(i.id))
             is Incoming.Search -> nav.navigate(Routes.search(i.text)) { launchSingleTop = true }
+            is Incoming.Picks -> nav.navigate(Routes.picks(i.week)) { popUpTo(Routes.REQUESTS) }
             is Incoming.Get -> try {
                 val job = if (i.mbid != null) api.createByMbid(i.mbid)
                 else api.create(Album(id = "", title = i.album, artist = i.artist))
@@ -196,6 +204,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                 Routes.REQUESTS -> LargeTopAppBar(title = { Text("Requests") }, actions = { overflow() },
                     scrollBehavior = collapsing)
                 Routes.SEARCH -> TopAppBar(title = { Text("Find music") }, actions = { overflow() })
+                Routes.PICKS -> TopAppBar(title = { Text("Picks") }, actions = { overflow() })
                 Routes.SETTINGS -> TopAppBar(title = { Text("Settings") }, navigationIcon = back)
                 else -> {}
             }
@@ -214,6 +223,11 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                 SearchScreen(api, it.arguments?.getString("q"), onOpen = { id -> nav.navigate(Routes.detail(id)) },
                     onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
                     modifier = Modifier.testTag("screen-find"))
+            }
+            composable(Routes.PICKS, arguments = listOf(navArgument("week") { type = NavType.StringType; nullable = true })) {
+                PicksScreen(api, it.arguments?.getString("week"), onOpen = { id -> nav.navigate(Routes.detail(id)) },
+                    onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
+                    modifier = Modifier.testTag("screen-picks"))
             }
             composable(Routes.DETAIL, arguments = listOf(navArgument("id") { type = NavType.IntType })) {
                 DetailScreen(api, it.arguments!!.getInt("id"), onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
@@ -242,6 +256,12 @@ private fun BottomBar(nav: NavHostController, route: String?, needsYou: Int) {
                 }
             },
             label = { Text("Requests") },
+        )
+        NavigationBarItem(
+            selected = route == Routes.PICKS,
+            onClick = { if (route != Routes.PICKS) nav.navigate(Routes.picks()) { popUpTo(Routes.REQUESTS); launchSingleTop = true } },
+            icon = { Icon(if (route == Routes.PICKS) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome, null) },
+            label = { Text("Picks") },
         )
         NavigationBarItem(
             selected = route == Routes.SEARCH,

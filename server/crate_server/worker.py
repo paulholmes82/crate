@@ -53,6 +53,7 @@ class Worker:
         self.s, self.db, self.slskd, self.mb = s, db, slskd, mb
         self.notifier, self.verifier, self.clock = notifier, verifier, clock
         self.library = None  # set by the API: the library index, told about each album filed
+        self.picks = None    # set by the API: the newsletter's weekly picks
 
     # ------------------------------------------------------------------ loop
     def recover(self) -> None:

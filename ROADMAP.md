@@ -9,7 +9,7 @@ Releases page → Settings → Check for update).
 | **0.3** | Away from home through Cloudflare | Three steps in the Cloudflare dashboard | **Done**, live at crate.paulholmes.xyz |
 | **0.4** | Your library: "In library" / "Requested" flags in search | Nothing | **Done** (app 0.4.0) |
 | **0.5** | Proper notifications | Nothing: uses the ntfy app already on the phone | **Done** (app 0.5.0) |
-| **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | |
+| **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | **Done** in the app and server (app 0.6.0); the prompt edit awaits Paul's OK |
 
 ## 0.2: Look and feel (done)
 
@@ -83,6 +83,11 @@ quiet (minimum-importance) channel rather than off, and Settings has **Send a te
   pushes stop once a device is registered, so nothing arrives twice.
 
 ## 0.6: Picks (the weekly newsletter)
+
+Built as planned, with two changes. The server looks up missing MusicBrainz IDs itself, so the newsletter run doesn't
+have to. And the ntfy push's tap opens Picks (`crate://picks?week=`) instead of each pick carrying its own link,
+because ntfy doesn't make `crate://` links tappable in the message text. Issues are told apart by date, so two
+newsletters sent on the same date would share one.
 
 - **The newsletter prompt** (`~/docker/music-newsletter-prompt.txt`) changes in two places; Paul approves the edit first:
   - **Step 3b:** resolve each pick's MusicBrainz release group and `POST /picks` to Crate (artist, album, MBID, blurb,

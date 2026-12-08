@@ -34,6 +34,10 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
   where to search (artist or album title) and a year or year range. Typing a year ("hammock 2026") also works.
   Albums you already have show **In library**; albums you've already asked for show their status, and tapping one
   opens the request.
+- **Picks:** the weekly music newsletter's recommendations, newest first, with cover, outlet and score, the
+  blurb, a link to the review and **Get** (or In library / where the request is at). Chips switch between weeks and
+  other issues such as AOTY Picks. The newsletter sends its picks to Crate (`POST /picks`) and its ntfy push opens
+  this tab (`crate://picks?week=YYYY-MM-DD`). Picks sent without a MusicBrainz ID are looked up by the server.
 - **Request detail:** what's happening and why, with **Search again**, **Cancel request**, and the sources found with
   **Use this**.
 - **Notifications:** instant, through the **ntfy app** (UnifiedPush), with no Google services. Each kind has its
@@ -44,7 +48,7 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
   arrives twice. If no phone takes an event, it still goes to the topic.
 - **Share to Crate:** share text from another app (a review, a post) to start a search.
 - **Links:** `crate://get?artist=…&album=…` (or `?mbid=<release group>`) requests an album, and `crate://request/<id>`
-  opens one. Crate's ntfy notifications use these.
+  opens one, and `crate://picks?week=…` opens Picks. Crate's ntfy notifications use these.
 - **⋮ → Settings:** the home address (`http://<mac-mini>:8689`) and token, the away-from-home address and Cloudflare
   service token, the library (album count, last scan, **Rescan now**) and **Check for update**. The app tries home first, falls back to Cloudflare, and remembers which
   one worked.
@@ -158,6 +162,8 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | POST | `/notifications/test` | Push a test notification to every registered phone |
 | GET | `/library/status` | Album count, last scan, progress while scanning |
 | POST | `/library/scan` | Rescan now (in the background; only changed folders are re-read) |
+| POST | `/picks` | A newsletter issue: `{week: "YYYY-MM-DD", title, picks: [{artist, album, mbid?, blurb?, score?, outlet?, review_url?, release_date?, type?}]}`. Sending the same week again replaces it; missing MBIDs are looked up in the background |
+| GET | `/picks?week=` | An issue's picks (the latest by default), with `issues`, cover URLs, `in_library` and request status |
 
 Send the token as `Authorization: Bearer <token>` or `?token=`.
 

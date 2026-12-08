@@ -37,16 +37,20 @@ class NavigationTest {
         on("requests")
         tab("Find").performClick(); on("find")
         tab("Requests").performClick(); on("requests") // the 0.1.0 bug: this used to show Settings
+        tab("Picks").performClick(); on("picks")
+        tab("Find").performClick(); on("find")
+        tab("Picks").performClick(); on("picks")
+        tab("Requests").performClick(); on("requests")
     }
 
     @Test
     fun tabsAndTheSettingsMenuWorkFromEverywhere() {
         back(); on("requests")
         repeat(2) {
-            for (from in listOf("Requests", "Find")) {
-                tab(from).performClick(); on(if (from == "Find") "find" else "requests")
+            for ((from, screen) in listOf("Requests" to "requests", "Picks" to "picks", "Find" to "find")) {
+                tab(from).performClick(); on(screen)
                 openSettings(); on("settings")
-                back(); on(if (from == "Find") "find" else "requests")
+                back(); on(screen)
             }
         }
         tab("Find").performClick(); tab("Find").performClick(); on("find") // tapping the current tab is harmless

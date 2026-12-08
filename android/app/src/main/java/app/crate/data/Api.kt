@@ -99,6 +99,37 @@ data class Album(
     @SerialName("request_status") val requestStatus: String? = null,
 )
 
+/** One of the weekly newsletter's recommendations. */
+@Serializable
+data class Pick(
+    val id: Int,
+    val artist: String,
+    val album: String,
+    val mbid: String? = null,
+    val blurb: String? = null,
+    val score: String? = null,
+    val outlet: String? = null,
+    @SerialName("review_url") val reviewUrl: String? = null,
+    @SerialName("release_date") val releaseDate: String? = null,
+    val type: String? = null,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    @SerialName("in_library") val inLibrary: String? = null,
+    @SerialName("request_id") val requestId: Int? = null,
+    @SerialName("request_status") val requestStatus: String? = null,
+)
+
+@Serializable
+data class PicksIssue(val week: String, val title: String = "Music Picks")
+
+@Serializable
+data class PicksWeek(
+    val weeks: List<String> = emptyList(),
+    val issues: List<PicksIssue> = emptyList(),
+    val week: String? = null,
+    val title: String? = null,
+    val picks: List<Pick> = emptyList(),
+)
+
 @Serializable
 data class LibraryStatus(
     val albums: Int = 0,
@@ -361,6 +392,7 @@ class Api(private val prefs: Prefs) {
     suspend fun registerDevice(d: NewDevice): DeviceResult = post("devices", json.encodeToString(d))
     suspend fun unregisterDevice(endpoint: String) { call("DELETE", "devices", mapOf("endpoint" to endpoint)) }
     suspend fun testNotification(): TestResult = post("notifications/test")
+    suspend fun picks(week: String? = null): PicksWeek = get("picks", week?.let { mapOf("week" to it) } ?: emptyMap())
     suspend fun libraryStatus(): LibraryStatus = get("library/status")
     suspend fun rescanLibrary(): LibraryStatus = post("library/scan")
     suspend fun cancel(id: Int): Job =

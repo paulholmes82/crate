@@ -264,7 +264,7 @@ private fun AlbumItem(album: Album, justRequested: Int?, onOpen: (Int) -> Unit, 
 }
 
 @Composable
-private fun InLibraryBadge(exact: Boolean) {
+internal fun InLibraryBadge(exact: Boolean) {
     val (bg, fg) = MaterialTheme.colorScheme.tone(Tone.Done)
     Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(8.dp),
         modifier = Modifier.semantics {

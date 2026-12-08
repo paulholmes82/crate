@@ -17,6 +17,7 @@ from . import db as D
 from .access import AccessVerifier, token_from, via_tunnel
 from .config import Settings
 from .library import Library, key as name_key
+from .picks import WEEK, Picks
 from .musicbrainz import MusicBrainz
 from .notify import Devices, Notifier
 from .slskd import Slskd
@@ -24,6 +25,24 @@ from .verify import Verifier
 from .worker import Worker
 
 log = logging.getLogger(__name__)
+
+
+class Pick(BaseModel):
+    artist: str
+    album: str
+    mbid: str | None = None          # MusicBrainz release group, if known; otherwise Crate looks it up
+    blurb: str | None = None         # why it fits
+    score: str | None = None         # "8.2", "Best New Music", "Album of the Week"...
+    outlet: str | None = None        # who reviewed it
+    review_url: str | None = None
+    release_date: str | None = None  # YYYY-MM-DD
+    type: str | None = None          # Album, EP, Single
+
+
+class PicksWeek(BaseModel):
+    week: str                        # the newsletter's date, YYYY-MM-DD
+    title: str = "Music Picks"       # which newsletter
+    picks: list[Pick]
 
 
 class NewDevice(BaseModel):
@@ -93,9 +112,13 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.notifier.devices = Devices(worker.db)
         if worker.library is None:
             worker.library = Library(worker.db, s.import_dir, s.library_scan_hours)
+        if getattr(worker, "picks", None) is None:
+            worker.picks = Picks(worker.db)
         app.state.worker = worker
         tasks = [asyncio.create_task(worker.run_forever()), asyncio.create_task(worker.library.run_forever())] \
             if start_worker else []
+        if worker.mb is not None:  # cheap when there's nothing to match, so it runs in tests too
+            tasks.append(asyncio.create_task(worker.picks.run_forever(worker.mb)))
         yield
         for t in tasks:
             t.cancel()
@@ -190,6 +213,40 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         delivered = await w.notifier.push({"v": 1, "kind": "test", "title": "Crate notifications work",
                                            "body": "You'll hear from Crate here when something changes."})
         return {"devices": n, "delivered": delivered}
+
+    @app.post("/picks", dependencies=[Depends(auth)])
+    async def add_picks(body: PicksWeek, w: Worker = Depends(W)):
+        """A week of newsletter picks. Sending the same week again replaces it."""
+        if not WEEK.match(body.week):
+            raise HTTPException(422, "week must be YYYY-MM-DD")
+        picks = [p.model_dump() for p in body.picks if p.artist.strip() and p.album.strip()]
+        if len(picks) > 100:
+            raise HTTPException(422, "at most 100 picks a week")
+        n = w.picks.add_week(body.week, picks, body.title.strip() or "Music Picks")
+        w.picks.nudge()  # its loop looks up the ones sent without a MusicBrainz ID
+        return {"week": body.week, "picks": n}
+
+    @app.get("/picks", dependencies=[Depends(auth)])
+    def get_picks(week: str | None = None, w: Worker = Depends(W)):
+        """A week's picks (the latest by default), marked In library / requested like search results."""
+        issues = w.picks.issues()
+        weeks = [i["week"] for i in issues]
+        week = week or (weeks[0] if weeks else None)
+        rows = w.picks.week(week) if week else []
+        marks = annotate([{"id": p["rg_mbid"], "artist": p["artist"], "title": p["album"]} for p in rows],
+                         w.library, w.db.jobs(limit=100000))
+        picks = []
+        for p, m in zip(rows, marks):
+            picks.append({
+                "id": p["id"], "artist": p["artist"], "album": p["album"], "mbid": p["rg_mbid"],
+                "blurb": p["blurb"], "score": p["score"], "outlet": p["outlet"], "review_url": p["review_url"],
+                "release_date": p["release_date"], "type": p["type"],
+                "cover_url": f"https://coverartarchive.org/release-group/{p['rg_mbid']}/front-250"
+                             if p["rg_mbid"] else None,
+                "in_library": m["in_library"], "request_id": m["request_id"], "request_status": m["request_status"],
+            })
+        title = next((i["title"] for i in issues if i["week"] == week), None)
+        return {"weeks": weeks, "issues": issues, "week": week, "title": title, "picks": picks}
 
     @app.get("/library/status", dependencies=[Depends(auth)])
     def library_status(w: Worker = Depends(W)):

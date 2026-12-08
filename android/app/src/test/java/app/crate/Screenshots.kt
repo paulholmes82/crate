@@ -78,6 +78,11 @@ class Screenshots {
         rule.onNodeWithText("Example Artist").performClick()
         waitFor("Needs you"); shot("$theme-2-detail")
         rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNode(hasText("Picks") and hasClickAction()).performClick()
+        waitFor("AOTY Picks · 6 Dec")
+        rule.onNodeWithText("4 Dec").performClick()
+        rule.waitUntil(20_000) { rule.onAllNodes(hasText("from Music Picks", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        shot("$theme-2b-picks")
         rule.onNode(hasText("Find") and hasClickAction()).performClick()
         shot("$theme-3-find-empty", 500)
         rule.onNodeWithText("Artist or album").performTextInput("hammock")
