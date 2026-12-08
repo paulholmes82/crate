@@ -15,6 +15,8 @@ from pydantic import BaseModel
 
 from . import db as D
 from .access import AccessVerifier, token_from, via_tunnel
+from .albums import Albums
+from .catalog import Catalogs
 from .config import Settings
 from .library import Library, key as name_key
 from .picks import WEEK, Picks
@@ -114,11 +116,15 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.library = Library(worker.db, s.import_dir, s.library_scan_hours)
         if getattr(worker, "picks", None) is None:
             worker.picks = Picks(worker.db)
+        if getattr(worker, "catalogs", None) is None:
+            worker.catalogs = Catalogs.default(s.discogs_token, s.itunes_country)
+        if getattr(worker, "albums", None) is None:
+            worker.albums = Albums(worker.db, worker.mb, worker.catalogs)
         app.state.worker = worker
         tasks = [asyncio.create_task(worker.run_forever()), asyncio.create_task(worker.library.run_forever())] \
             if start_worker else []
         if worker.mb is not None:  # cheap when there's nothing to match, so it runs in tests too
-            tasks.append(asyncio.create_task(worker.picks.run_forever(worker.mb)))
+            tasks.append(asyncio.create_task(worker.picks.run_forever(worker.mb, worker.catalogs)))
         yield
         for t in tasks:
             t.cancel()
@@ -155,6 +161,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         return row
 
     def create(w: Worker, req: NewRequest) -> tuple[dict, bool]:
+        if req.release_group_mbid and ":" in req.release_group_mbid:
+            req.release_group_mbid = None  # deezer:/itunes:/discogs: IDs: found again by name
         if not req.release_group_mbid and not (req.artist and req.album):
             raise HTTPException(422, "give artist and album, or release_group_mbid")
         existing = w.db.find_open_job(req.artist, req.album) if req.artist else None
@@ -183,6 +191,38 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         except httpx.HTTPError:
             raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
         return annotate(results, w.library, w.db.jobs(limit=100000))
+
+    async def album_page(w: Worker, id_: str) -> dict:
+        try:
+            d = dict(await w.albums.get(id_))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code in (400, 404):
+                raise HTTPException(404, "No such album")
+            raise HTTPException(503, "Couldn't reach the catalogue. Try again in a minute.")
+        except httpx.HTTPError:
+            raise HTTPException(503, "Couldn't reach the catalogue. Try again in a minute.")
+        mark = annotate([{"id": d["id"], "artist": d["artist"], "title": d["title"]}], w.library,
+                        w.db.jobs(limit=100000))[0]
+        return d | {k: mark[k] for k in ("in_library", "request_id", "request_status")}
+
+    @app.get("/albums", dependencies=[Depends(auth)])
+    async def album_by_name(artist: str, album: str, w: Worker = Depends(W)):
+        """Album details by name: MusicBrainz first, then Deezer, Apple Music and Discogs."""
+        try:
+            id_ = await w.albums.find_id(artist.strip(), album.strip())
+        except httpx.HTTPError:
+            raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
+        if not id_:
+            raise HTTPException(404, "Not on MusicBrainz, Deezer or Apple Music. Crate can still look on Soulseek.")
+        return await album_page(w, id_)
+
+    @app.get("/albums/{album_id}", dependencies=[Depends(auth)])
+    async def album_by_id(album_id: str, w: Worker = Depends(W)):
+        """Album details: a MusicBrainz release-group ID, or deezer:<id>, itunes:<id>, discogs:<id>.
+        The tracklist (of the main edition), type, date, label, other editions, and In library / requested."""
+        return await album_page(w, album_id)
 
     def devices(w: Worker) -> Devices:
         d = getattr(w.notifier, "devices", None)
@@ -242,7 +282,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
                 "blurb": p["blurb"], "score": p["score"], "outlet": p["outlet"], "review_url": p["review_url"],
                 "release_date": p["release_date"], "type": p["type"],
                 "cover_url": f"https://coverartarchive.org/release-group/{p['rg_mbid']}/front-250"
-                             if p["rg_mbid"] else None,
+                             if p["rg_mbid"] else p["alt_cover"],
+                "album_id": p["rg_mbid"] or p["alt_id"],
                 "in_library": m["in_library"], "request_id": m["request_id"], "request_status": m["request_status"],
             })
         title = next((i["title"] for i in issues if i["week"] == week), None)
@@ -294,8 +335,12 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         row = get_job(w, job_id)
         if row["status"] in (D.DOWNLOADING, D.RESOLVING, D.SEARCHING, D.NOT_RELEASED):
             raise HTTPException(409, f"already {row['status']}")
+        fields = {}
+        if row["source"] and not w.db.downloads(job_id, status="done"):
+            # Not from MusicBrainz: look it up again from the start, in case MusicBrainz (or a catalogue) has it now
+            fields = {"source": None, "releases_json": None, "release_id": None}
         w.db.update_job(job_id, status=D.QUEUED, next_attempt_at=None, reason=None,
-                        round=row["round"] + (1 if row["status"] != D.QUEUED else 0))
+                        round=row["round"] + (1 if row["status"] != D.QUEUED else 0), **fields)
         w.db.log(job_id, "retry requested")
         return job_summary(w.db, w.db.job(job_id))
 

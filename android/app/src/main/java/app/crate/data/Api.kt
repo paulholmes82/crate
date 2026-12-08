@@ -34,10 +34,16 @@ data class Job(
     @SerialName("cover_url") val coverUrl: String? = null,
     @SerialName("release_date") val releaseDate: String? = null,
     @SerialName("updated_at") val updatedAt: Double = 0.0,
+    /** Where the tracklist came from when MusicBrainz didn't have it: deezer, itunes, discogs or soulseek. */
+    val source: String? = null,
 )
 
 @Serializable
-data class Breakdown(val matched: Int = 0, val tracks: Int = 0, val coverage: Double = 0.0)
+data class Breakdown(
+    val matched: Int = 0, val tracks: Int = 0, val coverage: Double = 0.0,
+    /** Judged without a tracklist (the folder alone): [agree] is how many other folders have as many tracks. */
+    val loose: Boolean = false, val agree: Int = 0,
+)
 
 @Serializable
 data class Candidate(
@@ -78,6 +84,7 @@ data class JobDetail(
     @SerialName("tracks_done") val tracksDone: Int = 0,
     @SerialName("tracks_downloading") val tracksDownloading: Int = 0,
     @SerialName("cover_url") val coverUrl: String? = null,
+    val source: String? = null,
     val candidates: List<Candidate> = emptyList(),
     val downloads: List<Download> = emptyList(),
     val events: List<Event> = emptyList(),
@@ -101,6 +108,55 @@ data class Album(
 
 /** One of the weekly newsletter's recommendations. */
 @Serializable
+data class AlbumTrack(val disc: Int = 1, val number: Int = 0, val title: String = "",
+                      @SerialName("length_ms") val lengthMs: Long? = null)
+
+@Serializable
+data class Edition(
+    val id: String,
+    val title: String? = null,
+    val date: String? = null,
+    val country: String? = null,
+    val format: String? = null,
+    val label: String? = null,
+    val tracks: Int = 0,
+    val disambiguation: String? = null,
+)
+
+/** The album page: tracklist and details, from MusicBrainz or (when it lacks the album) another catalogue. */
+@Serializable
+data class AlbumDetail(
+    val id: String,
+    /** musicbrainz, deezer, itunes or discogs */
+    val source: String = "musicbrainz",
+    val title: String,
+    val artist: String,
+    val type: String? = null,
+    val date: String? = null,
+    val label: String? = null,
+    @SerialName("cover_url") val coverUrl: String? = null,
+    /** The album on the catalogue's own site. */
+    val link: String? = null,
+    val tracks: List<AlbumTrack> = emptyList(),
+    val discs: Int = 1,
+    @SerialName("length_ms") val lengthMs: Long? = null,
+    val editions: List<Edition> = emptyList(),
+    @SerialName("in_library") val inLibrary: String? = null,
+    @SerialName("request_id") val requestId: Int? = null,
+    @SerialName("request_status") val requestStatus: String? = null,
+)
+
+/** "Deezer" for "deezer", and so on. */
+fun sourceName(source: String?): String = when (source) {
+    null, "musicbrainz" -> "MusicBrainz"
+    "deezer" -> "Deezer"
+    "itunes" -> "Apple Music"
+    "discogs" -> "Discogs"
+    "soulseek" -> "Soulseek"
+    else -> source.replaceFirstChar(Char::uppercase)
+}
+
+@Serializable
 data class Pick(
     val id: Int,
     val artist: String,
@@ -113,6 +169,8 @@ data class Pick(
     @SerialName("release_date") val releaseDate: String? = null,
     val type: String? = null,
     @SerialName("cover_url") val coverUrl: String? = null,
+    /** For the album page: a MusicBrainz ID, or deezer:/itunes:/discogs: when MusicBrainz lacks it. */
+    @SerialName("album_id") val albumId: String? = null,
     @SerialName("in_library") val inLibrary: String? = null,
     @SerialName("request_id") val requestId: Int? = null,
     @SerialName("request_status") val requestStatus: String? = null,
@@ -180,7 +238,8 @@ data class SearchFilters(
     val active get() = this != SearchFilters()
 }
 
-class ApiException(message: String) : IOException(message)
+/** [code] is the server's HTTP status when it answered (404: no such thing). */
+class ApiException(message: String, val code: Int? = null) : IOException(message)
 
 // ---------------------------------------------------------------- settings
 
@@ -350,7 +409,7 @@ class Api(private val prefs: Prefs) {
                     "Cloudflare didn't accept the service token. Check the Client ID and Secret in Settings.")
                 a.code in 200..299 -> a.body
                 a.code == 401 -> throw ApiException("The server refused the token. Check Settings.")
-                else -> throw ApiException(detail(a.body) ?: "Server error ${a.code}")
+                else -> throw ApiException(detail(a.body) ?: "Server error ${a.code}", a.code)
             }
         }
         if (only == null) route = null
@@ -394,6 +453,9 @@ class Api(private val prefs: Prefs) {
     suspend fun testNotification(): TestResult = post("notifications/test")
     suspend fun picks(week: String? = null): PicksWeek = get("picks", week?.let { mapOf("week" to it) } ?: emptyMap())
     suspend fun libraryStatus(): LibraryStatus = get("library/status")
+    suspend fun album(id: String): AlbumDetail = get("albums/$id")
+    suspend fun albumByName(artist: String, album: String): AlbumDetail =
+        get("albums", mapOf("artist" to artist, "album" to album))
     suspend fun rescanLibrary(): LibraryStatus = post("library/scan")
     suspend fun cancel(id: Int): Job =
         json.decodeFromString(call("DELETE", "requests/$id"))

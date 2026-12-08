@@ -151,3 +151,60 @@ class MusicBrainz:
     async def close(self) -> None:
         await self.http.aclose()
 
+
+
+def _format_summary(media: list[dict]) -> str:
+    """[CD, CD] -> "2×CD"; [CD, DVD] -> "CD + DVD"."""
+    counts: dict[str, int] = {}
+    for m in media:
+        f = m.get("format") or "Unknown"
+        counts[f] = counts.get(f, 0) + 1
+    return " + ".join(f"{n}×{f}" if n > 1 else f for f, n in counts.items())
+
+
+async def album_details(mb: MusicBrainz, rg_id: str) -> dict:
+    """A release group for the app's album page: the main edition's tracklist, plus the other editions."""
+    rg = await mb._get(f"/release-group/{rg_id}", {"inc": "artist-credits"})
+    credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
+    data = await mb._get("/release", {"release-group": rg_id, "inc": "recordings+media+labels", "limit": 100})
+    rels = data.get("releases", [])
+    rels.sort(key=lambda r: (r.get("status") != "Official", r.get("date") or "9999"))
+
+    def audio(r):
+        return [m for m in r.get("media", []) if m.get("format") not in NON_AUDIO_MEDIA]
+
+    def label(r):
+        return next((li["label"]["name"] for li in r.get("label-info", []) if li.get("label")), None)
+
+    main = next((r for r in rels if audio(r) and any(m.get("tracks") for m in audio(r))), None)
+    tracks = []
+    if main:
+        media = audio(main)
+        for m in media:
+            for t in m.get("tracks", []):
+                rec = t.get("recording") or {}
+                tracks.append({"disc": int(m.get("position") or 1), "number": len(tracks) + 1,
+                               "title": t.get("title") or rec.get("title", ""),
+                               "length_ms": t.get("length") or rec.get("length")})
+        # numbers within each disc
+        per_disc: dict[int, int] = {}
+        for t in tracks:
+            per_disc[t["disc"]] = per_disc.get(t["disc"], 0) + 1
+            t["number"] = per_disc[t["disc"]]
+    editions, seen = [], set()
+    for r in rels:
+        fmt = _format_summary(r.get("media", []))
+        n = sum(len(m.get("tracks", [])) for m in audio(r))
+        key = (r.get("title"), fmt, n, (r.get("date") or "")[:4], label(r))
+        if key in seen:
+            continue
+        seen.add(key)
+        editions.append({"id": r["id"], "title": r.get("title"), "date": r.get("date") or None,
+                         "country": r.get("country") or None, "format": fmt or None, "label": label(r),
+                         "tracks": n, "status": r.get("status"),
+                         "disambiguation": r.get("disambiguation") or None})
+    kinds = " + ".join(filter(None, [rg.get("primary-type")] + rg.get("secondary-types", []))) or None
+    return {"id": rg["id"], "source": "musicbrainz", "title": rg["title"], "artist": credit, "type": kinds,
+            "date": rg.get("first-release-date") or None, "label": label(main) if main else None,
+            "cover_url": f"https://coverartarchive.org/release-group/{rg['id']}/front-500",
+            "link": f"https://musicbrainz.org/release-group/{rg['id']}", "tracks": tracks, "editions": editions[:20]}

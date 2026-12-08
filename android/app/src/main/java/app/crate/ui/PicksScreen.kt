@@ -64,10 +64,11 @@ internal fun issueLabel(i: PicksIssue) =
 
 /** The weekly newsletter's picks, newest week first, each with Get (or where it's at). */
 @Composable
-fun PicksScreen(api: Api, initialWeek: String?, onOpen: (Int) -> Unit, onMessage: (String) -> Unit,
+fun PicksScreen(api: Api, initialWeek: String?, onAlbum: (Pick) -> Unit,
+                onMessage: (String) -> Unit,
                 modifier: Modifier = Modifier) {
     var week by rememberSaveable { mutableStateOf(initialWeek) }
-    var data by remember { mutableStateOf<PicksWeek?>(null) }
+    var data by rememberSaveable(stateSaver = jsonSaver<PicksWeek>()) { mutableStateOf<PicksWeek?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     val requested = remember { mutableStateMapOf<Int, Int>() } // pick id -> request made here
@@ -104,7 +105,7 @@ fun PicksScreen(api: Api, initialWeek: String?, onOpen: (Int) -> Unit, onMessage
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 items(d.picks, key = { it.id }) { pick ->
-                    PickCard(pick, requested[pick.id], onOpen) {
+                    PickCard(pick, requested[pick.id], { onAlbum(pick) }) {
                         scope.launch {
                             try {
                                 val job = api.create(Album(id = pick.mbid.orEmpty(), title = pick.album, artist = pick.artist))
@@ -122,13 +123,12 @@ fun PicksScreen(api: Api, initialWeek: String?, onOpen: (Int) -> Unit, onMessage
 }
 
 @Composable
-private fun PickCard(pick: Pick, justRequested: Int?, onOpen: (Int) -> Unit, onGet: () -> Unit) {
+private fun PickCard(pick: Pick, justRequested: Int?, onOpen: () -> Unit, onGet: () -> Unit) {
     val context = LocalContext.current
     val requestId = justRequested ?: pick.requestId
     val status = if (justRequested != null) "queued" else pick.requestStatus
     val owned = pick.inLibrary != null || status == "imported"
-    ElevatedCard(Modifier.fillMaxWidth().testTag("pick-${pick.id}")
-        .then(if (requestId != null) Modifier.clickable { onOpen(requestId) } else Modifier)) {
+    ElevatedCard(Modifier.fillMaxWidth().testTag("pick-${pick.id}").clickable(onClickLabel = "Album details") { onOpen() }) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Cover(pick.coverUrl, 88.dp)

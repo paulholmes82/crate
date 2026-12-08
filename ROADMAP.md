@@ -9,7 +9,8 @@ Releases page → Settings → Check for update).
 | **0.3** | Away from home through Cloudflare | Three steps in the Cloudflare dashboard | **Done**, live at crate.paulholmes.xyz |
 | **0.4** | Your library: "In library" / "Requested" flags in search | Nothing | **Done** (app 0.4.0) |
 | **0.5** | Proper notifications | Nothing: uses the ntfy app already on the phone | **Done** (app 0.5.0) |
-| **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | **Done** in the app and server (app 0.6.0); the prompt edit awaits Paul's OK |
+| **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | **Done** (app 0.6.0; both newsletter prompts send their picks) |
+| **0.7** | Album pages, and albums MusicBrainz doesn't have | Nothing (a Discogs token is optional) | **Done** (app 0.7.0) |
 
 ## 0.2: Look and feel (done)
 
@@ -98,13 +99,28 @@ newsletters sent on the same date would share one.
   Get button. The ntfy newsletter push opens it.
 - Optionally the AOTY aggregation (`aoty-aggregation-prompt.txt`) can feed Picks the same way.
 
+## 0.7: Album pages, and albums MusicBrainz doesn't have (done)
+
+- **Album pages** (the backlog item from 8 Dec 2026). Tap a search result or a pick to see:
+  - the tracklist with lengths (the earliest official edition's, split by disc);
+  - type, release date and label;
+  - the other editions (format, year, country, label, track count);
+  - In library, the request, or Get.
+
+  Server: `GET /albums/{id}` and `GET /albums?artist=&album=`, cached for 3 days.
+- **Not on MusicBrainz** (asked for 8 Dec 2026, e.g. Theoxenia's *Two*):
+  1. The tracklist comes from Deezer or Apple Music through their official public APIs, or from Discogs with a
+     token. Bandcamp has no public API, and its pages sit behind a bot check, so it isn't used.
+  2. With no tracklist anywhere, Soulseek folders are judged on their own (name, numbering, agreement, format,
+     peer), and you always pick.
+  3. MusicBrainz is asked again every 3 days, and a request that hasn't started downloading switches to its
+     tracklist. Picks MusicBrainz lacks are re-checked every 3 days for 60 days, and get their cover and album page
+     from Deezer or Apple Music meanwhile.
+- Coming back from an album page keeps the search results and Picks where you left them.
+
 ## Backlog
 
-- **Album details from search** (asked for 8 Dec 2026): tap a search result to see its track listing and other useful
-  details before getting it: tracks with lengths, release date, label, editions (CD, deluxe, remaster), type
-  (album/EP/single, live, compilation), and whether it's in the library or requested. Server: `GET /albums/{mbid}`
-  from MusicBrainz (release group, then its main release's tracklist), cached. App: a detail screen like a
-  request's, with **Get** at the bottom.
+Nothing waiting.
 
 ## Later ideas
 

@@ -67,6 +67,7 @@ import app.crate.data.Api
 import app.crate.data.Jobs
 import app.crate.data.Prefs
 import app.crate.ui.CrateTheme
+import app.crate.ui.AlbumScreen
 import app.crate.ui.DetailScreen
 import app.crate.ui.RequestsScreen
 import app.crate.ui.SearchScreen
@@ -125,6 +126,9 @@ private object Routes {
     const val DETAIL = "request/{id}"
     const val SETTINGS = "settings"
     const val PICKS = "picks?week={week}"
+    const val ALBUM = "album?id={id}&artist={artist}&title={title}"
+    fun album(id: String?, artist: String, title: String) =
+        "album?id=${Uri.encode(id.orEmpty())}&artist=${Uri.encode(artist)}&title=${Uri.encode(title)}"
     fun picks(week: String? = null) = if (week == null) "picks" else "picks?week=${Uri.encode(week)}"
     fun search(q: String? = null) = if (q == null) "search" else "search?q=${Uri.encode(q)}"
     fun detail(id: Int) = "request/$id"
@@ -212,7 +216,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
         bottomBar = { if (route == null || route in Routes.TABS) BottomBar(nav, route, jobs.needsYou) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
-        val content = if (route == Routes.DETAIL) Modifier.padding(bottom = pad.calculateBottomPadding()) else Modifier.padding(pad)
+        val content = if (route == Routes.DETAIL || route == Routes.ALBUM) Modifier.padding(bottom = pad.calculateBottomPadding()) else Modifier.padding(pad)
         NavHost(nav, startDestination = Routes.REQUESTS, modifier = content) {
             composable(Routes.REQUESTS) {
                 RequestsScreen(jobs, onOpen = { nav.navigate(Routes.detail(it)) },
@@ -220,18 +224,29 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                     onSettings = { nav.navigate(Routes.SETTINGS) }, modifier = Modifier.testTag("screen-requests"))
             }
             composable(Routes.SEARCH, arguments = listOf(navArgument("q") { type = NavType.StringType; nullable = true })) {
-                SearchScreen(api, it.arguments?.getString("q"), onOpen = { id -> nav.navigate(Routes.detail(id)) },
+                SearchScreen(api, it.arguments?.getString("q"),
+                    onAlbum = { a -> nav.navigate(Routes.album(a.id, a.artist, a.title)) },
                     onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
                     modifier = Modifier.testTag("screen-find"))
             }
             composable(Routes.PICKS, arguments = listOf(navArgument("week") { type = NavType.StringType; nullable = true })) {
-                PicksScreen(api, it.arguments?.getString("week"), onOpen = { id -> nav.navigate(Routes.detail(id)) },
+                PicksScreen(api, it.arguments?.getString("week"),
+                    onAlbum = { p -> nav.navigate(Routes.album(p.albumId, p.artist, p.album)) },
                     onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
                     modifier = Modifier.testTag("screen-picks"))
             }
             composable(Routes.DETAIL, arguments = listOf(navArgument("id") { type = NavType.IntType })) {
                 DetailScreen(api, it.arguments!!.getInt("id"), onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
                     onBack = { nav.popBackStack() }, modifier = Modifier.testTag("screen-detail"))
+            }
+            composable(Routes.ALBUM, arguments = listOf("id", "artist", "title").map { name ->
+                navArgument(name) { type = NavType.StringType; nullable = true }
+            }) {
+                val args = it.arguments
+                AlbumScreen(api, args?.getString("id")?.ifBlank { null }, args?.getString("artist"),
+                    args?.getString("title"), onOpenRequest = { id -> nav.navigate(Routes.detail(id)) },
+                    onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
+                    onBack = { nav.popBackStack() }, modifier = Modifier.testTag("screen-album"))
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(prefs, api, onSaved = {

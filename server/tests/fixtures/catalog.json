@@ -1,0 +1,185 @@
+{
+ "dz_search": {
+  "data": [
+   {
+    "id": 776006511,
+    "title": "LOTTO",
+    "record_type": "album",
+    "nb_tracks": 10,
+    "cover_medium": "https://cdn-images.dzcdn.net/images/cover/4836d6e376d173194a89670a35e0ae46/250x250-000000-80-0-0.jpg",
+    "artist": {
+     "name": "They Are Gutting a Body of Water"
+    }
+   },
+   {
+    "id": 1079750312,
+    "title": "KOOL FAITH / LOOSIES II",
+    "record_type": "album",
+    "nb_tracks": 6,
+    "cover_medium": "https://cdn-images.dzcdn.net/images/cover/4836d6e376d173194a89670a35e0ae46/250x250-000000-80-0-0.jpg",
+    "artist": {
+     "name": "They Are Gutting a Body of Water"
+    }
+   }
+  ],
+  "total": 2
+ },
+ "dz_album": {
+  "id": 1079750312,
+  "title": "KOOL FAITH / LOOSIES II",
+  "release_date": "2026-10-16",
+  "label": "ATO Records",
+  "record_type": "album",
+  "nb_tracks": 6,
+  "duration": 782,
+  "link": "https://www.deezer.com/album/1079750312",
+  "cover_big": "https://cdn-images.dzcdn.net/images/cover/4836d6e376d173194a89670a35e0ae46/500x500-000000-80-0-0.jpg",
+  "cover_medium": "https://cdn-images.dzcdn.net/images/cover/4836d6e376d173194a89670a35e0ae46/250x250-000000-80-0-0.jpg",
+  "artist": {
+   "name": "They Are Gutting a Body of Water"
+  }
+ },
+ "dz_tracks": {
+  "data": [
+   {
+    "title": "sport with Me",
+    "title_short": "sport with Me",
+    "title_version": "",
+    "duration": 38,
+    "track_position": 1,
+    "disk_number": 1
+   },
+   {
+    "title": "paint the bride",
+    "title_short": "paint the bride",
+    "title_version": "",
+    "duration": 181,
+    "track_position": 2,
+    "disk_number": 1
+   },
+   {
+    "title": "rodman",
+    "title_short": "rodman",
+    "title_version": "",
+    "duration": 193,
+    "track_position": 3,
+    "disk_number": 1
+   },
+   {
+    "title": "stone driveway bypass",
+    "title_short": "stone driveway bypass",
+    "title_version": "",
+    "duration": 171,
+    "track_position": 4,
+    "disk_number": 1
+   },
+   {
+    "title": "let it kill you",
+    "title_short": "let it kill you",
+    "title_version": "",
+    "duration": 60,
+    "track_position": 5,
+    "disk_number": 1
+   },
+   {
+    "title": "my Happening",
+    "title_short": "my Happening",
+    "title_version": "",
+    "duration": 139,
+    "track_position": 6,
+    "disk_number": 1
+   }
+  ],
+  "total": 6
+ },
+ "it_search": {
+  "resultCount": 2,
+  "results": [
+   {
+    "wrapperType": "collection",
+    "collectionId": 6808768280,
+    "collectionName": "A Moonrise Was the Second Coming",
+    "artistName": "Hammock",
+    "releaseDate": "2026-12-11T08:00:00Z",
+    "trackCount": 4,
+    "copyright": "℗ 2026 Hammock Music",
+    "collectionViewUrl": "https://music.apple.com/us/album/a-moonrise-was-the-second-coming/6808768280?uo=4",
+    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/07/98/e7/0798e72c-6fed-984f-0d0c-9d33e3e3f3b9/68735.jpg/100x100bb.jpg",
+    "collectionType": "Album"
+   },
+   {
+    "wrapperType": "collection",
+    "collectionId": 1874694929,
+    "collectionName": "The Second Coming Was a Moonrise",
+    "artistName": "Hammock",
+    "releaseDate": "2026-05-22T07:00:00Z",
+    "trackCount": 4,
+    "copyright": "℗ 2026 Hammock Music",
+    "collectionViewUrl": "https://music.apple.com/us/album/a-moonrise-was-the-second-coming/6808768280?uo=4",
+    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/07/98/e7/0798e72c-6fed-984f-0d0c-9d33e3e3f3b9/68735.jpg/100x100bb.jpg",
+    "collectionType": "Album"
+   }
+  ]
+ },
+ "it_lookup": {
+  "resultCount": 5,
+  "results": [
+   {
+    "wrapperType": "collection",
+    "collectionId": 6808768280,
+    "collectionName": "A Moonrise Was the Second Coming",
+    "artistName": "Hammock",
+    "releaseDate": "2026-12-11T08:00:00Z",
+    "trackCount": 4,
+    "copyright": "℗ 2026 Hammock Music",
+    "collectionViewUrl": "https://music.apple.com/us/album/a-moonrise-was-the-second-coming/6808768280?uo=4",
+    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/07/98/e7/0798e72c-6fed-984f-0d0c-9d33e3e3f3b9/68735.jpg/100x100bb.jpg",
+    "collectionType": "Album"
+   },
+   {
+    "wrapperType": "track",
+    "kind": "song",
+    "collectionId": 6808768280,
+    "artistName": "Hammock",
+    "trackName": "Bedevilments",
+    "trackTimeMillis": 249280,
+    "trackNumber": 1,
+    "discNumber": 1,
+    "discCount": 1
+   },
+   {
+    "wrapperType": "track",
+    "kind": "song",
+    "collectionId": 6808768280,
+    "artistName": "Hammock",
+    "trackName": "See Through Them",
+    "trackTimeMillis": 348987,
+    "trackNumber": 2,
+    "discNumber": 1,
+    "discCount": 1
+   },
+   {
+    "wrapperType": "track",
+    "kind": "song",
+    "collectionId": 6808768280,
+    "artistName": "Hammock",
+    "trackName": "Decreate",
+    "trackTimeMillis": 362173,
+    "trackNumber": 3,
+    "discNumber": 1,
+    "discCount": 1
+   },
+   {
+    "wrapperType": "track",
+    "kind": "song",
+    "collectionId": 6808768280,
+    "artistName": "Hammock",
+    "trackName": "It's Light I'm After",
+    "trackTimeMillis": 312507,
+    "trackNumber": 4,
+    "discNumber": 1,
+    "discCount": 1
+   }
+  ]
+ }
+}

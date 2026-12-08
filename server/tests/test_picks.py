@@ -107,3 +107,31 @@ def test_no_picks_yet():
     s, w, h = app()
     with TestClient(create_app(s, worker=w, start_worker=False)) as c:
         assert c.get("/picks", headers=h).json() == {"weeks": [], "issues": [], "week": None, "title": None, "picks": []}
+
+
+class Cats:
+    sources = []
+
+    async def find(self, artist, album):
+        return {"id": "deezer:5", "cover_url": "https://dz/c.jpg", "type": "Album", "date": "2026-11-20"} \
+            if album == "Two" else None
+
+
+def test_picks_musicbrainz_lacks_get_a_catalogue_cover_and_are_checked_again_later():
+    db = D.DB(":memory:")
+    p = Picks(db, clock=lambda: now[0])
+    now = [1_796_000_000.0]  # 2026-12
+    p.add_week("2026-12-04", [{"artist": "Theoxenia", "album": "Two"}])
+    mb = FakeMB()
+    asyncio.run(p.match_missing(mb, Cats()))
+    row = p.week("2026-12-04")[0]
+    assert (row["alt_id"], row["alt_cover"], row["release_date"]) == ("deezer:5", "https://dz/c.jpg", "2026-11-20")
+    asked = len(mb.asked)
+    asyncio.run(p.match_missing(mb, Cats()))
+    assert len(mb.asked) == asked  # not again straight away
+    now[0] += 4 * 86400
+    asyncio.run(p.match_missing(mb, Cats()))
+    assert len(mb.asked) == asked + 1  # but again a few days later
+    now[0] += 90 * 86400
+    asyncio.run(p.match_missing(mb, Cats()))
+    assert len(mb.asked) == asked + 1  # and not once it's old news

@@ -3,6 +3,9 @@
 Album-level fields and MusicBrainz IDs are always set from MusicBrainz. The track
 artist is only filled in when the file has none (MusicBrainz track artists can
 differ per track, e.g. features, and the file usually has them right).
+
+Albums whose tracklist came from elsewhere (Deezer, Apple Music, Discogs) get the same names and numbers but no
+MusicBrainz IDs. Albums judged from the Soulseek folder alone keep the file's own track titles when it has them.
 """
 
 from __future__ import annotations
@@ -38,8 +41,11 @@ def _flac(path, release, track, rg_mbid, total_tracks, total_discs):
         "TRACKTOTAL": str(total_tracks),
         "DISCNUMBER": str(track.disc),
         "DISCTOTAL": str(total_discs),
-        "MUSICBRAINZ_ALBUMID": release.id,
     }
+    if release.source == "musicbrainz":
+        values["MUSICBRAINZ_ALBUMID"] = release.id
+    if release.source == "soulseek" and f.get("TITLE"):
+        del values["TITLE"]
     if release.date:
         values["DATE"] = release.date
     if rg_mbid:
@@ -61,14 +67,16 @@ def _mp3(path, release, track, rg_mbid, total_tracks, total_discs):
         tags = ID3()
     tags.setall("TALB", [TALB(encoding=3, text=release.title)])
     tags.setall("TPE2", [TPE2(encoding=3, text=release.artist)])
-    tags.setall("TIT2", [TIT2(encoding=3, text=track.title)])
+    if not (release.source == "soulseek" and tags.getall("TIT2")):
+        tags.setall("TIT2", [TIT2(encoding=3, text=track.title)])
     tags.setall("TRCK", [TRCK(encoding=3, text=f"{track.number}/{total_tracks}")])
     tags.setall("TPOS", [TPOS(encoding=3, text=f"{track.disc}/{total_discs}")])
     if release.date:
         tags.setall("TDRC", [TDRC(encoding=3, text=release.date)])
     if not tags.getall("TPE1"):
         tags.add(TPE1(encoding=3, text=release.artist))
-    tags.add(TXXX(encoding=3, desc="MusicBrainz Album Id", text=release.id))
+    if release.source == "musicbrainz":
+        tags.add(TXXX(encoding=3, desc="MusicBrainz Album Id", text=release.id))
     if rg_mbid:
         tags.add(TXXX(encoding=3, desc="MusicBrainz Release Group Id", text=rg_mbid))
     if track.recording_id:

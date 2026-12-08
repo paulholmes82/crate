@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import app.crate.data.Album
 import app.crate.data.Api
 import app.crate.data.Prefs
 import app.crate.ui.CrateTheme
@@ -44,9 +45,9 @@ class SearchResultsTest {
         val prefs = Prefs(ApplicationProvider.getApplicationContext()).apply {
             serverUrl = server.url("/").toString(); token = "t"
         }
-        var opened: Int? = null
+        var opened: Album? = null
         rule.setContent {
-            CrateTheme { SearchScreen(Api(prefs), "hammock", onOpen = { opened = it }, onMessage = {}) }
+            CrateTheme { SearchScreen(Api(prefs), "hammock", onAlbum = { opened = it }, onMessage = {}) }
         }
         rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("result-rg-new")).fetchSemanticsNodes().isNotEmpty() }
 
@@ -60,8 +61,8 @@ class SearchResultsTest {
         row("rg-new", hasText("Get"))
         rule.onAllNodes(hasText("Get")).fetchSemanticsNodes().let { assertEquals(1, it.size) }
 
-        rule.onNodeWithTag("result-rg-asked").performClick()
-        assertEquals(7, opened)
+        rule.onNodeWithTag("result-rg-asked").performClick() // any result opens its album page
+        assertEquals("rg-asked", opened?.id)
         assertEquals("/search", server.takeRequest().requestUrl!!.encodedPath)
         assertEquals(1, server.requestCount) // opening with a query searches once, not twice
     }

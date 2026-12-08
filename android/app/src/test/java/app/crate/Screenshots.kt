@@ -88,10 +88,20 @@ class Screenshots {
         rule.onNodeWithText("Artist or album").performTextInput("hammock")
         rule.onNodeWithText("Albums").performClick()
         rule.onNodeWithText("hammock").performImeAction()
-        waitFor("Out 11 Dec"); shot("$theme-4-find-results")
+        // A live MusicBrainz search: can be slow
+        rule.waitUntil(60_000) { rule.onAllNodes(hasText("Out 11 Dec")).fetchSemanticsNodes().isNotEmpty() }
+        shot("$theme-4-find-results")
         // Further down: albums already in the library (the demo server has a few)
         runCatching { rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Mysterium")) }
-            .onSuccess { shot("$theme-4b-find-in-library", 500) }
+            .onSuccess {
+                shot("$theme-4b-find-in-library", 500)
+                // Its album page: tracklist and editions
+                rule.onNode(hasText("Mysterium") and hasClickAction()).performClick()
+                rule.waitUntil(30_000) { rule.onAllNodes(hasText("Tracks")).fetchSemanticsNodes().isNotEmpty() }
+                shot("$theme-4c-album")
+                rule.onNodeWithContentDescription("Back").performClick()
+                waitFor("Mysterium")
+            }
         rule.onNodeWithContentDescription("More options").performClick()
         shot("$theme-5-menu", 500)
         rule.onNodeWithText("Settings").performClick()

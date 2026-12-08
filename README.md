@@ -26,6 +26,18 @@ Find an album on your phone, tap **Get**, and it turns up in your music library.
 
 If the best match is weak, Crate doesn't guess. It marks the request "Needs you", and you pick a source in the app.
 
+**Albums MusicBrainz doesn't have yet** (new and small releases often take weeks to appear):
+
+- Crate takes the tracklist from **Deezer** or **Apple Music** instead, then from **Discogs** if you've set a token
+  (`CRATE_DISCOGS_TOKEN`, free at discogs.com/settings/developers). Everything else works as above, but the tags
+  get no MusicBrainz IDs.
+- If no catalogue has it either, Crate searches Soulseek anyway and judges folders on their own: the folder name, tracks
+  numbered 1 to N with none missing, other people sharing the same number of tracks, format and peer. With nothing
+  to check against, it never downloads by itself: the request goes to **Needs you** and you pick. The files keep
+  their own track titles.
+- Every few days Crate asks MusicBrainz again. When MusicBrainz has the album, a request that hasn't started
+  downloading starts again with MusicBrainz's tracklist. **Search again** also looks it up from scratch.
+
 ## The app
 
 - **Requests:** everything you've asked for, grouped (Needs you · In progress · Waiting · In library · Not found), with
@@ -38,6 +50,10 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
   blurb, a link to the review and **Get** (or In library / where the request is at). Chips switch between weeks and
   other issues such as AOTY Picks. The newsletter sends its picks to Crate (`POST /picks`) and its ntfy push opens
   this tab (`crate://picks?week=YYYY-MM-DD`). Picks sent without a MusicBrainz ID are looked up by the server.
+- **Album pages:** tap any search result or pick to see its tracklist with lengths, type, release date, label and
+  other editions (CD, vinyl, deluxe), with **Get** (or In library / its request). For albums MusicBrainz doesn't have,
+  the page says where the tracklist came from (Deezer, Apple Music or Discogs). If no catalogue has it, the page
+  offers **Look on Soulseek**.
 - **Request detail:** what's happening and why, with **Search again**, **Cancel request**, and the sources found with
   **Use this**.
 - **Notifications:** instant, through the **ntfy app** (UnifiedPush), with no Google services. Each kind has its
@@ -163,6 +179,8 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | GET | `/library/status` | Album count, last scan, progress while scanning |
 | POST | `/library/scan` | Rescan now (in the background; only changed folders are re-read) |
 | POST | `/picks` | A newsletter issue: `{week: "YYYY-MM-DD", title, picks: [{artist, album, mbid?, blurb?, score?, outlet?, review_url?, release_date?, type?}]}`. Sending the same week again replaces it; missing MBIDs are looked up in the background |
+| GET | `/albums/{id}` | An album page: a MusicBrainz release-group ID, or `deezer:…`, `itunes:…`, `discogs:…`. Tracks, type, date, label, editions, `in_library` and request status. Cached for 3 days |
+| GET | `/albums?artist=&album=` | The same, by name: MusicBrainz first, then the catalogues. 404 when nobody has it |
 | GET | `/picks?week=` | An issue's picks (the latest by default), with `issues`, cover URLs, `in_library` and request status |
 
 Send the token as `Authorization: Bearer <token>` or `?token=`.

@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
 import app.crate.data.Api
+import app.crate.data.sourceName
 import app.crate.data.Candidate
 import app.crate.data.Download
 import app.crate.data.JobDetail
@@ -129,6 +130,12 @@ fun DetailScreen(api: Api, id: Int, onMessage: (String) -> Unit, onBack: () -> U
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp))
                 Spacer(Modifier.height(12.dp))
                 StatusChip(j.status)
+            }
+        }
+        sourceNote(j.source)?.let { note ->
+            item {
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp))
             }
         }
         val total = j.tracksTotal
@@ -244,8 +251,11 @@ private fun CandidateRow(c: Candidate, canPick: Boolean, onPick: () -> Unit) {
         },
         supportingContent = {
             Column {
-                Text("${c.username} · ${c.fmt.uppercase()} · ${c.breakdown.matched}/${c.breakdown.tracks} tracks · " +
-                    "${(c.score * 100).toInt()}% match")
+                val b = c.breakdown
+                Text(if (b.loose) "${c.username} · ${c.fmt.uppercase()} · ${b.tracks} tracks" +
+                        (if (b.agree > 0) " · ${b.agree} other${if (b.agree == 1) "" else "s"} with the same" else "")
+                     else "${c.username} · ${c.fmt.uppercase()} · ${b.matched}/${b.tracks} tracks · " +
+                        "${(c.score * 100).toInt()}% match")
                 if (c.status != "pending") Text(c.status.replaceFirstChar(Char::uppercase) + (c.reason?.let { ": $it" } ?: ""),
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -254,4 +264,13 @@ private fun CandidateRow(c: Candidate, canPick: Boolean, onPick: () -> Unit) {
             if (canPick && c.status in setOf("pending", "failed")) TextButton(onClick = onPick) { Text("Use this") }
         },
     )
+}
+
+/** Why this request's tracklist isn't MusicBrainz's, if it isn't. */
+internal fun sourceNote(source: String?): String? = when (source) {
+    null, "musicbrainz" -> null
+    "soulseek" -> "Not on MusicBrainz or any catalogue, so there's no tracklist to check folders against. " +
+        "Pick the one that looks right; its own track names are kept. Crate checks MusicBrainz again every few days."
+    else -> "Not on MusicBrainz yet: the tracklist is from ${sourceName(source)}. " +
+        "Crate checks MusicBrainz again every few days."
 }

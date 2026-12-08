@@ -86,3 +86,12 @@ fun ago(ts: Double): String {
         else -> "${s / 86400} d ago"
     }
 }
+
+/** Saves a @Serializable value as JSON, so lists survive going to another screen and back. */
+internal inline fun <reified T> jsonSaver(): androidx.compose.runtime.saveable.Saver<T?, String> =
+    androidx.compose.runtime.saveable.Saver(
+        save = { it?.let { v -> saverJson.encodeToString(kotlinx.serialization.serializer<T>(), v) } },
+        restore = { runCatching { saverJson.decodeFromString(kotlinx.serialization.serializer<T>(), it) }.getOrNull() },
+    )
+
+@PublishedApi internal val saverJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }

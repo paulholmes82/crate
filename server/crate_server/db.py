@@ -47,7 +47,19 @@ class DB:
         self.c.row_factory = sqlite3.Row
         self.c.execute("PRAGMA journal_mode=WAL")
         self.c.executescript(SCHEMA)
+        self._add_columns("jobs", {
+            # Where the tracklist came from (NULL = MusicBrainz): deezer, itunes, discogs or soulseek
+            "source": "TEXT",
+            # For albums not on MusicBrainz: when it was last checked again
+            "mb_checked_at": "REAL",
+        })
         self.clock = clock
+
+    def _add_columns(self, table: str, cols: dict[str, str]) -> None:
+        have = {r[1] for r in self.c.execute(f"PRAGMA table_info({table})")}
+        for name, kind in cols.items():
+            if name not in have:
+                self.c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
     # ------------------------------------------------------------ jobs
     def create_job(self, artist: str, album: str, rg_mbid: str | None = None) -> int:

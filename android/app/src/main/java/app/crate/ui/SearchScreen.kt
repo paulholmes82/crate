@@ -82,11 +82,13 @@ private val FIELDS = listOf("any" to "Anywhere", "artist" to "Artist name", "alb
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchScreen(api: Api, initialQuery: String?, onOpen: (Int) -> Unit, onMessage: (String) -> Unit,
+fun SearchScreen(api: Api, initialQuery: String?, onAlbum: (Album) -> Unit,
+                 onMessage: (String) -> Unit,
                  modifier: Modifier = Modifier) {
     var query by rememberSaveable { mutableStateOf(initialQuery.orEmpty()) }
     var filters by rememberSaveable(stateSaver = FiltersSaver) { mutableStateOf(SearchFilters()) }
-    var results by remember { mutableStateOf<List<Album>?>(null) }
+    // Kept when you open an album and come back, so the list (and where you'd scrolled to) is still there
+    var results by rememberSaveable(stateSaver = jsonSaver<List<Album>>()) { mutableStateOf<List<Album>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var yearDialog by remember { mutableStateOf(false) }
@@ -107,7 +109,9 @@ fun SearchScreen(api: Api, initialQuery: String?, onOpen: (Int) -> Unit, onMessa
             loading = false
         }
     }
-    LaunchedEffect(initialQuery) { if (!initialQuery.isNullOrBlank()) { query = initialQuery; run() } }
+    LaunchedEffect(initialQuery) {
+        if (!initialQuery.isNullOrBlank() && (results == null || query != initialQuery)) { query = initialQuery; run() }
+    }
     // Re-run when the filters change, not when the screen first appears (the line above has that covered).
     var lastFilters by remember { mutableStateOf(filters) }
     LaunchedEffect(filters) {
@@ -172,7 +176,7 @@ fun SearchScreen(api: Api, initialQuery: String?, onOpen: (Int) -> Unit, onMessa
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             items(list.orEmpty(), key = { it.id }) { album ->
-                AlbumItem(album, requested[album.id], onOpen) {
+                AlbumItem(album, requested[album.id], { onAlbum(album) }) {
                     scope.launch {
                         try {
                             val job = api.create(album)
@@ -232,13 +236,12 @@ private fun YearDialog(from: Int?, to: Int?, onDismiss: () -> Unit, onApply: (In
 }
 
 @Composable
-private fun AlbumItem(album: Album, justRequested: Int?, onOpen: (Int) -> Unit, onGet: () -> Unit) {
+private fun AlbumItem(album: Album, justRequested: Int?, onOpen: () -> Unit, onGet: () -> Unit) {
     val requestId = justRequested ?: album.requestId
     val status = if (justRequested != null) "queued" else album.requestStatus
     val owned = album.inLibrary != null || status == "imported" // filed by Crate counts, even before a rescan
     ListItem(
-        modifier = Modifier.testTag("result-${album.id}")
-            .then(if (requestId != null) Modifier.clickable { onOpen(requestId) } else Modifier),
+        modifier = Modifier.testTag("result-${album.id}").clickable(onClickLabel = "Album details") { onOpen() },
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
         leadingContent = { Cover(album.coverUrl, 56.dp) },
         headlineContent = { Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },

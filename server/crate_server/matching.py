@@ -36,6 +36,8 @@ class Release:
     date: str = ""
     country: str = ""
     tracks: list[Track] = field(default_factory=list)
+    # Where the tracklist came from: musicbrainz, deezer, itunes, discogs, or soulseek (read from the folder itself)
+    source: str = "musicbrainz"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -279,3 +281,99 @@ def rank(releases: list[Release], responses: list[dict], prefs: list[str],
             })
     out.sort(key=lambda c: c["score"], reverse=True)
     return out
+
+
+# ---------------------------------------------------------------- no tracklist anywhere: judge folders on their own
+
+def _disc_of(filename: str) -> int:
+    parts = split_path(filename)
+    if len(parts) > 1 and DISC_DIR.match(parts[-2]):
+        m = re.search(r"\d{1,2}", parts[-2])
+        return int(m.group()) if m else 1
+    return 1
+
+
+def _clean_title(stem: str) -> str:
+    t = TRACK_PREFIX.sub("", stem).strip()
+    if " - " in t:  # "Artist - Album - 03 - Title" or "Artist - Title"
+        t = t.rsplit(" - ", 1)[-1]
+    return t.strip() or stem
+
+
+def folder_release(username: str, folder: str, files: list[RemoteFile], artist: str, album: str) -> Release:
+    """A tracklist read from the folder itself, for albums no catalogue knows: the files, in order."""
+    import hashlib
+    ordered = sorted(files, key=lambda f: (_disc_of(f.filename), leading_number(f.stem) or 999, f.filename.lower()))
+    tracks, counters = [], {}
+    for i, f in enumerate(ordered, 1):
+        disc = _disc_of(f.filename)
+        counters[disc] = counters.get(disc, 0) + 1
+        n = leading_number(f.stem)
+        number = n % 100 if n and n >= 100 else (n or counters[disc])
+        tracks.append(Track(pos=i, disc=disc, number=number, title=_clean_title(f.stem),
+                            length_ms=int(f.length_s * 1000) if f.length_s else None))
+    rid = "slsk:" + hashlib.sha1(f"{username}\0{folder}".encode()).hexdigest()[:12]
+    return Release(id=rid, title=album, artist=artist, tracks=tracks, source="soulseek")
+
+
+def numbering_score(files: list[RemoteFile]) -> float:
+    """1.0 when the tracks are numbered 1..N with nothing missing (per disc)."""
+    by_disc: dict[int, set[int]] = {}
+    for f in files:
+        n = leading_number(f.stem)
+        if n is None:
+            continue
+        n = n % 100 if n >= 100 else n
+        by_disc.setdefault(_disc_of(f.filename), set()).add(n)
+    if not by_disc:
+        return 0.0
+    want = sum(max(ns) for ns in by_disc.values())
+    have = sum(len(ns) for ns in by_disc.values())
+    return min(have, len(files)) / max(want, len(files))
+
+
+def rank_loose(artist: str, album: str, responses: list[dict], prefs: list[str],
+               min_mp3_bitrate: int = 256) -> tuple[list[dict], list[Release]]:
+    """Rank folders when there is no tracklist to check them against.
+
+    What counts: the folder's name matches the album (and artist), tracks numbered 1..N with none missing, other
+    people sharing the same number of tracks (the real album tends to agree with itself), format and the peer.
+    These are never downloaded without you picking one.
+    """
+    folders = []
+    for (username, folder), (peer, files) in group_folders(responses).items():
+        chosen = choose_format(files, prefs, min_mp3_bitrate)
+        if not chosen:
+            continue
+        fmt, ffiles = chosen
+        parts = split_path(folder)
+        last = parts[-1] if parts else ""
+        album_sim = max(title_sim(album, last), title_sim(f"{artist} {album}", last))
+        if album_sim < 0.6:
+            continue
+        artist_sim = max([title_sim(artist, p) for p in parts[-3:]] + [title_sim(artist, f.stem) for f in ffiles[:3]]
+                         + [0.0])
+        folders.append((username, folder, peer, fmt, ffiles, album_sim, artist_sim))
+    counts: dict[int, int] = {}
+    for f in folders:
+        counts[len(f[4])] = counts.get(len(f[4]), 0) + 1
+    out, releases = [], []
+    for username, folder, peer, fmt, ffiles, album_sim, artist_sim in folders:
+        name = 0.65 * album_sim + 0.35 * min(1.0, artist_sim)
+        numbering = numbering_score(ffiles)
+        agree = counts[len(ffiles)] - 1  # other folders with the same number of tracks
+        consensus = min(1.0, agree / 3)
+        fmt_score = max(0.0, 1 - 0.3 * prefs.index(fmt)) if fmt in prefs else 0.0
+        ps = peer_score(peer)
+        score = round(0.4 * name + 0.2 * numbering + 0.15 * consensus + 0.1 * fmt_score + 0.15 * ps, 4)
+        rel = folder_release(username, folder, ffiles, artist, album)
+        releases.append(rel)
+        out.append({
+            "username": username, "directory": folder, "release_id": rel.id, "score": score, "fmt": fmt,
+            "breakdown": {"name": round(name, 3), "numbering": round(numbering, 3), "agree": agree,
+                          "format": round(fmt_score, 3), "peer": round(ps, 3), "matched": len(ffiles),
+                          "tracks": len(ffiles), "coverage": 1.0, "loose": True},
+            "files": [asdict(f) for f in ffiles],
+        })
+    order = sorted(range(len(out)), key=lambda i: out[i]["score"], reverse=True)
+    return [out[i] for i in order], [releases[i] for i in order]

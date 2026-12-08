@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     musicbrainz_url: str = "https://musicbrainz.org/ws/2"
     contact: str = "https://github.com/paulholmes82/crate"
 
+    # Albums MusicBrainz doesn't have yet are looked up on Deezer and Apple Music (no setup), and on Discogs with a
+    # free personal token (discogs.com/settings/developers). They're re-checked on MusicBrainz every few days.
+    discogs_token: str = ""
+    itunes_country: str = "GB"
+    mb_recheck_days: float = 3
+
     # Optional AcoustID fingerprint check (needs fpcalc; free key from acoustid.org)
     acoustid_key: str = ""
 

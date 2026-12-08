@@ -26,7 +26,8 @@ from pathlib import Path
 
 from . import db as D
 from .config import Settings
-from .matching import Release, RemoteFile, build_queries, map_files, rank, split_path
+from .catalog import SOURCE_NAMES
+from .matching import Release, RemoteFile, build_queries, map_files, norm, rank, rank_loose, split_path
 from .tagging import tag_file
 
 log = logging.getLogger(__name__)
@@ -54,6 +55,8 @@ class Worker:
         self.notifier, self.verifier, self.clock = notifier, verifier, clock
         self.library = None  # set by the API: the library index, told about each album filed
         self.picks = None    # set by the API: the newsletter's weekly picks
+        self.catalogs = None  # set by the API: Deezer, Apple Music and Discogs, for albums MusicBrainz lacks
+        self._last_recheck = 0.0
 
     # ------------------------------------------------------------------ loop
     def recover(self) -> None:
@@ -69,6 +72,12 @@ class Worker:
                 await self.tick()
             except Exception:
                 log.exception("tick failed")
+            if self.clock() - self._last_recheck > 3600:
+                self._last_recheck = self.clock()
+                try:
+                    await self.recheck_missing()
+                except Exception:
+                    log.exception("re-checking MusicBrainz failed")
             await asyncio.sleep(self.s.poll_interval_s)
 
     async def tick(self) -> None:
@@ -130,22 +139,22 @@ class Worker:
     # ------------------------------------------------------------------ resolve + search
     async def start_round(self, job_id: int) -> None:
         job = self.db.job(job_id)
-        if not job["releases_json"]:
+        if not job["releases_json"] and job["source"] != "soulseek":
             self.db.update_job(job_id, status=D.RESOLVING)
             if job["rg_mbid"]:
                 rg = await self.mb.release_group(job["rg_mbid"])
             else:
                 rg = await self.mb.find_release_group(job["artist"], job["album"])
-            if not rg:
-                return await self._attention(job_id, "Couldn't find this release on MusicBrainz. "
-                                                     "Retry with its release-group ID.")
-            releases = await self.mb.releases(rg["id"], rg["artist"])
-            if not releases:
-                return await self._attention(job_id, "MusicBrainz has no tracklist for this release.")
-            self.db.update_job(job_id, rg_mbid=rg["id"], artist=rg["artist"] or job["artist"],
-                               album=rg["title"], releases_json=json.dumps([r.to_dict() for r in releases]),
-                               release_date=rg.get("date") or None)
-            self.db.log(job_id, f"MusicBrainz: {rg['artist']} – {rg['title']} ({len(releases)} releases)")
+            if rg:
+                releases = await self.mb.releases(rg["id"], rg["artist"])
+                if not releases:
+                    return await self._attention(job_id, "MusicBrainz has no tracklist for this release.")
+                self.db.update_job(job_id, rg_mbid=rg["id"], artist=rg["artist"] or job["artist"],
+                                   album=rg["title"], releases_json=json.dumps([r.to_dict() for r in releases]),
+                                   release_date=rg.get("date") or None, source=None)
+                self.db.log(job_id, f"MusicBrainz: {rg['artist']} – {rg['title']} ({len(releases)} releases)")
+            else:
+                await self._resolve_elsewhere(job)
             job = self.db.job(job_id)
 
         out_on = _release_day(job["release_date"])
@@ -173,6 +182,9 @@ class Worker:
                 have = {f["filename"] for f in m["files"]}
                 m["files"].extend(f for f in r.get("files") or [] if f["filename"] not in have)
 
+        has_progress = bool(self.db.downloads(job_id, status="done"))
+        if job["source"] == "soulseek":
+            return await self._loose_round(job, list(merged.values()), has_progress)
         cands = rank(self._releases(job), list(merged.values()), self.s.format_prefs,
                      self.s.min_mp3_bitrate, self.s.duration_tolerance_s)[:30]
         self.db.add_candidates(job_id, job["round"], cands)
@@ -181,7 +193,6 @@ class Worker:
         best = cands[0]
         self.db.log(job_id, f"{len(cands)} candidate folders; best {best['score']:.2f} "
                             f"({best['fmt']}, {best['breakdown']['matched']}/{best['breakdown']['tracks']} tracks)")
-        has_progress = bool(self.db.downloads(job_id, status="done"))
         if best["score"] < self.s.auto_accept_score and not has_progress:
             return await self._attention(
                 job_id, f"Best match scored only {best['score']:.2f}. Pick a source in the app, or retry later.")
@@ -191,6 +202,69 @@ class Worker:
                                      f"From {best['username']} ({best['fmt']}).", click=self._link(job_id),
                                      kind="downloading", job=self.db.job(job_id))
         await self.next_source(job_id)
+
+    async def _resolve_elsewhere(self, job) -> None:
+        """Not on MusicBrainz: take the tracklist from Deezer, Apple Music or Discogs, else from Soulseek itself."""
+        job_id, now = job["id"], self.clock()
+        found = await self.catalogs.find_release(job["artist"], job["album"]) if self.catalogs else None
+        if found and found[1].tracks:
+            meta, rel = found
+            # Keep your spelling when it's the same name (catalogues love CAPITALS)
+            artist = job["artist"] if norm(job["artist"]) == norm(meta["artist"]) else meta["artist"] or job["artist"]
+            album = job["album"] if norm(job["album"]) == norm(meta["title"]) else meta["title"]
+            rel.artist, rel.title = artist, album
+            self.db.update_job(job_id, artist=artist, album=album, releases_json=json.dumps([rel.to_dict()]),
+                               release_date=meta.get("date") or None, source=meta["source"], mb_checked_at=now)
+            self.db.log(job_id, f"not on MusicBrainz yet; tracklist from {SOURCE_NAMES[meta['source']]}: "
+                                f"{meta['artist']} – {meta['title']} ({len(rel.tracks)} tracks)")
+        else:
+            elsewhere = ", ".join(SOURCE_NAMES[s.name] for s in self.catalogs.sources) if self.catalogs else ""
+            self.db.update_job(job_id, source="soulseek", mb_checked_at=now)
+            self.db.log(job_id, "not on MusicBrainz" + (f" or {elsewhere}" if elsewhere else "") +
+                                "; Soulseek folders will be judged on their own, and you pick")
+
+    async def _loose_round(self, job, responses: list[dict], has_progress: bool) -> None:
+        """No tracklist anywhere: rank folders on their names and shape, and ask you to pick."""
+        job_id = job["id"]
+        cands, rels = rank_loose(job["artist"], job["album"], responses, self.s.format_prefs,
+                                 self.s.min_mp3_bitrate)
+        cands, rels = cands[:30], rels[:30]
+        known = {r.id: r for r in self._releases(job)}
+        known.update({r.id: r for r in rels})
+        self.db.update_job(job_id, releases_json=json.dumps([r.to_dict() for r in known.values()]))
+        self.db.add_candidates(job_id, job["round"], cands)
+        if not cands:
+            return await self.retry_later(job_id, "no folders on Soulseek that look like this album")
+        best = cands[0]
+        self.db.log(job_id, f"{len(cands)} folders that look like it; best {best['score']:.2f} "
+                            f"({best['fmt']}, {best['breakdown']['tracks']} tracks, "
+                            f"{best['breakdown']['agree']} others with as many)")
+        if has_progress:  # you already picked one; carry on filling the gaps
+            self.db.update_job(job_id, status=D.DOWNLOADING)
+            return await self.next_source(job_id)
+        await self._attention(job_id, f"No tracklist anywhere to check against, so you pick: "
+                                      f"{len(cands)} folder{'s' if len(cands) != 1 else ''} on Soulseek look right.")
+
+    async def recheck_missing(self) -> None:
+        """Every few days, see whether MusicBrainz has an album it didn't have before. When it does, the request
+        starts again with MusicBrainz's tracklist (unless it's already part-way through downloading)."""
+        now = self.clock()
+        due = now - self.s.mb_recheck_days * 86400
+        rows = self.db.c.execute(
+            "SELECT * FROM jobs WHERE source IS NOT NULL AND rg_mbid IS NULL AND status IN (?,?,?,?,?) "
+            "AND (mb_checked_at IS NULL OR mb_checked_at<?)",
+            (D.NEEDS_ATTENTION, D.WAITING_RETRY, D.NOT_RELEASED, D.FAILED, D.QUEUED, due)).fetchall()
+        for job in rows:
+            self.db.update_job(job["id"], mb_checked_at=now)
+            if self.db.downloads(job["id"], status="done") or self.db.downloads(job["id"], status="active"):
+                continue
+            rg = await self.mb.find_release_group(job["artist"], job["album"])
+            if not rg:
+                continue
+            self.db.update_job(job["id"], rg_mbid=rg["id"], source=None, releases_json=None, release_id=None,
+                               status=D.QUEUED, reason=None, next_attempt_at=None, round=0)
+            self.db.log(job["id"], f"MusicBrainz has it now ({rg['artist']} – {rg['title']}); "
+                                   f"starting again with its tracklist")
 
     # ------------------------------------------------------------------ choosing sources
     async def next_source(self, job_id: int, prefer: int | None = None) -> None:

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.crate.data.Api
+import app.crate.data.Pick
 import app.crate.data.Prefs
 import app.crate.ui.CrateTheme
 import app.crate.ui.PicksScreen
@@ -58,8 +59,8 @@ class PicksTest {
         val prefs = Prefs(ApplicationProvider.getApplicationContext()).apply {
             serverUrl = server.url("/").toString(); token = "t"
         }
-        var opened: Int? = null
-        rule.setContent { CrateTheme { PicksScreen(Api(prefs), null, onOpen = { opened = it }, onMessage = {}) } }
+        var opened: Pick? = null
+        rule.setContent { CrateTheme { PicksScreen(Api(prefs), null, onAlbum = { opened = it }, onMessage = {}) } }
         rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("pick-3")).fetchSemanticsNodes().isNotEmpty() }
 
         fun inPick(id: Int, m: androidx.compose.ui.test.SemanticsMatcher) =
@@ -78,8 +79,8 @@ class PicksTest {
         assertEquals("/requests", get.requestUrl!!.encodedPath)
         assertEquals(true, "\"release_group_mbid\":\"rg-3\"" in get.body.readUtf8())
 
-        rule.onNode(hasTestTag("pick-2")).performClick()
-        assertEquals(9, opened)
+        rule.onNode(hasTestTag("pick-2")).performClick() // any pick opens its album page
+        assertEquals(2, opened?.id)
 
         rule.onNodeWithText("27 Nov").performClick()
         rule.waitUntil(5000) { rule.onAllNodes(hasText("Older")).fetchSemanticsNodes().isNotEmpty() }
@@ -90,7 +91,7 @@ class PicksTest {
     fun saysWhenThereAreNoPicksYet() {
         server.enqueue(MockResponse().setBody("""{"weeks":[],"week":null,"picks":[]}"""))
         val prefs = Prefs(ApplicationProvider.getApplicationContext()).apply { serverUrl = server.url("/").toString() }
-        rule.setContent { CrateTheme { PicksScreen(Api(prefs), null, onOpen = {}, onMessage = {}) } }
+        rule.setContent { CrateTheme { PicksScreen(Api(prefs), null, onAlbum = {}, onMessage = {}) } }
         rule.waitUntil(5000) { rule.onAllNodes(hasText("No picks yet")).fetchSemanticsNodes().isNotEmpty() }
     }
 

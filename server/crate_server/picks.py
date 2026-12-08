@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS picks(
 CREATE INDEX IF NOT EXISTS ix_picks_week ON picks(week);
 """
 
+RECHECK_EVERY_DAYS = 3
+RECHECK_FOR_DAYS = 60  # stop re-checking picks older than this
 WEEK = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -35,6 +37,10 @@ class Picks:
     def __init__(self, db, clock=time.time):
         self.c = db.c
         self.c.executescript(SCHEMA)
+        have = {r[1] for r in self.c.execute("PRAGMA table_info(picks)")}
+        for col, kind in {"alt_id": "TEXT", "alt_cover": "TEXT", "checked_at": "REAL"}.items():
+            if col not in have:  # alt_id: deezer:/itunes:/discogs: when MusicBrainz lacks it
+                self.c.execute(f"ALTER TABLE picks ADD COLUMN {col} {kind}")
         self.clock = clock
         self._wake = asyncio.Event()
         self._lock = asyncio.Lock()
@@ -43,12 +49,12 @@ class Picks:
         """New picks arrived: match them now rather than at the next round."""
         self._wake.set()
 
-    async def run_forever(self, mb, every: float = 600) -> None:
+    async def run_forever(self, mb, catalogs=None, every: float = 600) -> None:
         """Matches picks on MusicBrainz when nudged, and every 10 minutes for any a busy MusicBrainz left over."""
         while True:
             self._wake.clear()
             try:
-                await self.match_missing(mb)
+                await self.match_missing(mb, catalogs)
             except Exception:
                 log.exception("matching picks on MusicBrainz failed")
             with contextlib.suppress(asyncio.TimeoutError):
@@ -92,14 +98,21 @@ class Picks:
     def week(self, week: str) -> list[dict]:
         return [dict(r) for r in self.c.execute("SELECT * FROM picks WHERE week=? ORDER BY position", (week,))]
 
-    async def match_missing(self, mb) -> int:
-        """Finds MusicBrainz release groups for picks sent without one. Each pick is tried once."""
+    async def match_missing(self, mb, catalogs=None) -> int:
+        """Finds MusicBrainz release groups for picks sent without one. A pick MusicBrainz doesn't have is looked
+        for on Deezer / Apple Music (for its cover and tracklist), and tried on MusicBrainz again every few days
+        while it's recent: new releases often get added a few weeks late."""
         async with self._lock:
-            return await self._match_missing(mb)
+            return await self._match_missing(mb, catalogs)
 
-    async def _match_missing(self, mb) -> int:
-        found = 0
-        for r in self.c.execute("SELECT id, artist, album FROM picks WHERE rg_mbid IS NULL AND mbid_tried=0").fetchall():
+    async def _match_missing(self, mb, catalogs) -> int:
+        found, now = 0, self.clock()
+        rows = self.c.execute(
+            "SELECT id, artist, album, alt_id FROM picks WHERE rg_mbid IS NULL AND "
+            "(mbid_tried=0 OR (week>=? AND (checked_at IS NULL OR checked_at<?)))",
+            (time.strftime("%Y-%m-%d", time.gmtime(now - RECHECK_FOR_DAYS * 86400)),
+             now - RECHECK_EVERY_DAYS * 86400)).fetchall()
+        for r in rows:
             try:
                 rg = await mb.find_release_group(r["artist"], r["album"])
             except Exception as e:  # MusicBrainz busy: try again next time
@@ -111,5 +124,11 @@ class Picks:
                                (rg["id"], rg.get("date") or None, rg.get("type"), r["id"]))
                 found += 1
             else:
-                self.c.execute("UPDATE picks SET mbid_tried=1 WHERE id=?", (r["id"],))
+                self.c.execute("UPDATE picks SET mbid_tried=1, checked_at=? WHERE id=?", (now, r["id"]))
+                if catalogs and not r["alt_id"]:
+                    hit = await catalogs.find(r["artist"], r["album"])
+                    if hit:
+                        self.c.execute("UPDATE picks SET alt_id=?, alt_cover=?, release_date=COALESCE(release_date, ?), "
+                                       "type=COALESCE(type, ?) WHERE id=?",
+                                       (hit["id"], hit.get("cover_url"), hit.get("date"), hit.get("type"), r["id"]))
         return found
