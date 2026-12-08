@@ -14,6 +14,8 @@ class Settings(BaseSettings):
 
     # Your music library: finished albums go to <library>/<Artist>/<Album (Year)>/
     import_dir: str = "/music"
+    # How often to rescan the library for "In library" flags (it also notices Crate's own imports at once)
+    library_scan_hours: float = 24
 
     db_path: str = "/data/crate.db"
     port: int = 8689

@@ -1,6 +1,13 @@
 package app.crate.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,7 +91,7 @@ fun SearchScreen(api: Api, initialQuery: String?, onOpen: (Int) -> Unit, onMessa
     var error by remember { mutableStateOf<String?>(null) }
     var yearDialog by remember { mutableStateOf(false) }
     var fieldMenu by remember { mutableStateOf(false) }
-    val requested = remember { mutableStateMapOf<String, Int>() } // album id -> request id
+    val requested = remember { mutableStateMapOf<String, Int>() } // album id -> request made on this screen
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var running by remember { mutableStateOf<Job?>(null) }
@@ -101,7 +108,14 @@ fun SearchScreen(api: Api, initialQuery: String?, onOpen: (Int) -> Unit, onMessa
         }
     }
     LaunchedEffect(initialQuery) { if (!initialQuery.isNullOrBlank()) { query = initialQuery; run() } }
-    LaunchedEffect(filters) { if (results != null || loading) run() }
+    // Re-run when the filters change, not when the screen first appears (the line above has that covered).
+    var lastFilters by remember { mutableStateOf(filters) }
+    LaunchedEffect(filters) {
+        if (filters != lastFilters) {
+            lastFilters = filters
+            if (results != null || loading) run()
+        }
+    }
 
     Column(modifier.fillMaxSize()) {
         DockedSearchBar(
@@ -218,24 +232,48 @@ private fun YearDialog(from: Int?, to: Int?, onDismiss: () -> Unit, onApply: (In
 }
 
 @Composable
-private fun AlbumItem(album: Album, requestId: Int?, onOpen: (Int) -> Unit, onGet: () -> Unit) {
+private fun AlbumItem(album: Album, justRequested: Int?, onOpen: (Int) -> Unit, onGet: () -> Unit) {
+    val requestId = justRequested ?: album.requestId
+    val status = if (justRequested != null) "queued" else album.requestStatus
+    val owned = album.inLibrary != null || status == "imported" // filed by Crate counts, even before a rescan
     ListItem(
-        modifier = if (requestId != null) Modifier.clickable { onOpen(requestId) } else Modifier,
+        modifier = Modifier.testTag("result-${album.id}")
+            .then(if (requestId != null) Modifier.clickable { onOpen(requestId) } else Modifier),
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
         leadingContent = { Cover(album.coverUrl, 56.dp) },
         headlineContent = { Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(listOfNotNull(album.artist, album.year, album.type).joinToString(" · "),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 upcoming(album.date)?.let {
                     Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                 }
+                // An album you have that was also requested through Crate shows as in the library, not as a request.
+                if (status != null && !(owned && status == "imported")) StatusChip(status)
             }
         },
         trailingContent = {
-            if (requestId != null) Icon(Icons.Filled.Check, "Requested", tint = MaterialTheme.colorScheme.primary)
-            else FilledTonalButton(onClick = onGet) { Text("Get") }
+            when {
+                owned -> InLibraryBadge(album.inLibrary != "name")
+                requestId != null -> Icon(Icons.Filled.Check, "Requested", tint = MaterialTheme.colorScheme.primary)
+                else -> FilledTonalButton(onClick = onGet) { Text("Get") }
+            }
         },
     )
+}
+
+@Composable
+private fun InLibraryBadge(exact: Boolean) {
+    val (bg, fg) = MaterialTheme.colorScheme.tone(Tone.Done)
+    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.semantics {
+            contentDescription = if (exact) "In library" else "In library (matched by name)"
+        }) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.Filled.LibraryMusic, null, Modifier.size(16.dp))
+            Text("In library", style = MaterialTheme.typography.labelMedium)
+        }
+    }
 }

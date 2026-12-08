@@ -3,6 +3,9 @@ package app.crate
 import android.graphics.Bitmap
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -81,9 +84,14 @@ class Screenshots {
         rule.onNodeWithText("Albums").performClick()
         rule.onNodeWithText("hammock").performImeAction()
         waitFor("Out 11 Dec"); shot("$theme-4-find-results")
+        // Further down: albums already in the library (the demo server has a few)
+        runCatching { rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Mysterium")) }
+            .onSuccess { shot("$theme-4b-find-in-library", 500) }
         rule.onNodeWithContentDescription("More options").performClick()
         shot("$theme-5-menu", 500)
         rule.onNodeWithText("Settings").performClick()
         shot("$theme-6-settings", 500)
+        rule.onNode(hasText("Rescan now")).performScrollTo()
+        shot("$theme-7-settings-library", 800)
     }
 }

@@ -32,13 +32,15 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
   live progress. The tab shows a badge when something needs you.
 - **Find:** search MusicBrainz, then tap **Get**. The filter chips narrow it: Albums / EPs / Singles, Studio only,
   where to search (artist or album title) and a year or year range. Typing a year ("hammock 2026") also works.
+  Albums you already have show **In library**; albums you've already asked for show their status, and tapping one
+  opens the request.
 - **Request detail:** what's happening and why, with **Search again**, **Cancel request**, and the sources found with
   **Use this**.
 - **Share to Crate:** share text from another app (a review, a post) to start a search.
 - **Links:** `crate://get?artist=…&album=…` (or `?mbid=<release group>`) requests an album, and `crate://request/<id>`
   opens one. Crate's ntfy notifications use these.
 - **⋮ → Settings:** the home address (`http://<mac-mini>:8689`) and token, the away-from-home address and Cloudflare
-  service token, plus **Check for update**. The app tries home first, falls back to Cloudflare, and remembers which
+  service token, the library (album count, last scan, **Rescan now**) and **Check for update**. The app tries home first, falls back to Cloudflare, and remembers which
   one worked.
 
 Material 3 throughout. It uses colours from your wallpaper on Android 12+, and light or dark with the system.
@@ -90,6 +92,13 @@ Two folders matter:
 - `/downloads` must be **the host folder slskd downloads into**.
 - `/music` is your library.
 
+Crate keeps an index of the library for the **In library** flags. Each album folder (`Artist/Album (Year)/`, with
+or without `CD 01`/`CD 02` inside) matches on the MusicBrainz release-group ID in its tags, or else on its artist and
+album name (from the tags and the folder names, ignoring case, accents, "The", dashes and bracketed editions or discs).
+The first scan reads one file per album (about 2½ minutes for 1,500 albums on the LaCie). After that it rescans
+nightly and only re-reads changed folders, and albums Crate files are added straight away. If the library folder is
+missing or empty (the drive isn't mounted), the scan stops and keeps the index it has.
+
 Every setting is an environment variable (`CRATE_…`); see `server/.env.example` and `server/crate_server/config.py`.
 Scoring is in `server/crate_server/matching.py` (`score_folder`). It is pure code, covered by tests.
 
@@ -130,7 +139,7 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 
 | Method | Path | |
 |---|---|---|
-| GET | `/search?q=…` | Albums from MusicBrainz. Optional: `field` (any, artist, album), `type` (e.g. `album,ep`), `year_from`, `year_to`, `studio_only` |
+| GET | `/search?q=…` | Albums from MusicBrainz. Optional: `field` (any, artist, album), `type` (e.g. `album,ep`), `year_from`, `year_to`, `studio_only`. Each result has `in_library` (`mbid`, `name` or null), `request_id` and `request_status` |
 | POST | `/requests` | New request: `{artist, album}` or `{release_group_mbid}`. Returns the open request if there is one already |
 | GET | `/add?artist=&album=&mbid=` | The same, as a link |
 | GET | `/requests` | List with progress |
@@ -138,6 +147,8 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | POST | `/requests/{id}/retry` | Search again now |
 | POST | `/requests/{id}/candidates/{cid}/pick` | Use this source |
 | DELETE | `/requests/{id}` | Cancel |
+| GET | `/library/status` | Album count, last scan, progress while scanning |
+| POST | `/library/scan` | Rescan now (in the background; only changed folders are re-read) |
 
 Send the token as `Authorization: Bearer <token>` or `?token=`.
 

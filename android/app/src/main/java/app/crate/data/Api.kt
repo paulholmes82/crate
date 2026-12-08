@@ -92,6 +92,21 @@ data class Album(
     val date: String? = null,
     val type: String? = null,
     @SerialName("cover_url") val coverUrl: String? = null,
+    /** "mbid" or "name" when this album is already in your library (how it matched), else null. */
+    @SerialName("in_library") val inLibrary: String? = null,
+    /** The request for this album, if you've asked for it already. */
+    @SerialName("request_id") val requestId: Int? = null,
+    @SerialName("request_status") val requestStatus: String? = null,
+)
+
+@Serializable
+data class LibraryStatus(
+    val albums: Int = 0,
+    @SerialName("last_scan_at") val lastScanAt: Double? = null,
+    val scanning: Boolean = false,
+    val scanned: Int = 0,
+    @SerialName("to_scan") val toScan: Int = 0,
+    val error: String? = null,
 )
 
 @Serializable
@@ -281,6 +296,8 @@ class Api(private val prefs: Prefs) {
     suspend fun createByMbid(mbid: String): Job = post("requests", json.encodeToString(NewRequest(mbid)))
     suspend fun retry(id: Int): Job = post("requests/$id/retry")
     suspend fun pick(id: Int, candidate: Int): Job = post("requests/$id/candidates/$candidate/pick")
+    suspend fun libraryStatus(): LibraryStatus = get("library/status")
+    suspend fun rescanLibrary(): LibraryStatus = post("library/scan")
     suspend fun cancel(id: Int): Job =
         json.decodeFromString(call("DELETE", "requests/$id"))
     /** The newest APK on the GitHub Releases page (no token needed: the repository is public). */

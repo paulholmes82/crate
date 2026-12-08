@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from . import db as D
 from .access import AccessVerifier, token_from, via_tunnel
 from .config import Settings
+from .library import Library, key as name_key
 from .musicbrainz import MusicBrainz
 from .notify import Notifier
 from .slskd import Slskd
@@ -45,6 +46,25 @@ def job_summary(db: D.DB, row) -> dict:
     return j
 
 
+def annotate(results: list[dict], library: Library | None, jobs: list) -> list[dict]:
+    """Marks search results already in the library, or already requested (the newest request wins)."""
+    by_mbid, by_name = {}, {}
+    for j in sorted(jobs, key=lambda j: j["created_at"]):
+        if j["status"] == D.CANCELLED:
+            continue
+        if j["rg_mbid"]:
+            by_mbid[j["rg_mbid"]] = j
+        k = name_key(j["artist"], j["album"])
+        if k:
+            by_name[k] = j
+    for r in results:
+        r["in_library"] = library.match(r.get("id"), r.get("artist"), r.get("title")) if library else None
+        j = by_mbid.get(r.get("id")) or by_name.get(name_key(r.get("artist"), r.get("title")) or "")
+        r["request_id"] = j["id"] if j else None
+        r["request_status"] = j["status"] if j else None
+    return results
+
+
 def create_app(settings: Settings | None = None, worker: Worker | None = None, start_worker: bool = True,
                access: AccessVerifier | None = None) -> FastAPI:
     s = settings or Settings()
@@ -62,11 +82,14 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
                             MusicBrainz(s.musicbrainz_url, s.contact),
                             Notifier(s.ntfy_url, s.ntfy_topic, s.ntfy_token),
                             Verifier(s.duration_tolerance_s, s.acoustid_key))
+        if worker.library is None:
+            worker.library = Library(worker.db, s.import_dir, s.library_scan_hours)
         app.state.worker = worker
-        task = asyncio.create_task(worker.run_forever()) if start_worker else None
+        tasks = [asyncio.create_task(worker.run_forever()), asyncio.create_task(worker.library.run_forever())] \
+            if start_worker else []
         yield
-        if task:
-            task.cancel()
+        for t in tasks:
+            t.cancel()
 
     app = FastAPI(title="crate", lifespan=lifespan)
 
@@ -123,10 +146,22 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         if field not in ("any", "artist", "album"):
             raise HTTPException(422, "field must be any, artist or album")
         try:
-            return await w.mb.search(q, field=field, types=[t for t in type.split(",") if t],
-                                     year_from=year_from, year_to=year_to, studio_only=studio_only)
+            results = await w.mb.search(q, field=field, types=[t for t in type.split(",") if t],
+                                        year_from=year_from, year_to=year_to, studio_only=studio_only)
         except httpx.HTTPError:
             raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
+        return annotate(results, w.library, w.db.jobs(limit=100000))
+
+    @app.get("/library/status", dependencies=[Depends(auth)])
+    def library_status(w: Worker = Depends(W)):
+        """Album count, when the library was last scanned, and progress while a scan runs."""
+        return w.library.status()
+
+    @app.post("/library/scan", dependencies=[Depends(auth)], status_code=202)
+    async def library_scan(w: Worker = Depends(W)):
+        """Rescans the library in the background (only changed folders are re-read)."""
+        w.library.start_scan()
+        return w.library.status()
 
     @app.post("/requests", dependencies=[Depends(auth)], status_code=201)
     def new_request(req: NewRequest, w: Worker = Depends(W)):

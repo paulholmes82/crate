@@ -7,7 +7,7 @@ Releases page → Settings → Check for update).
 |---|---|---|---|
 | **0.2** | Look and feel: Material 3 redesign, search filters, Settings behind the ⋮ menu | Nothing | **Done** |
 | **0.3** | Away from home through Cloudflare | Three steps in the Cloudflare dashboard | **Done**, live at crate.paulholmes.xyz |
-| **0.4** | Your library: "In library" / "Requested" flags in search | Nothing | Next |
+| **0.4** | Your library: "In library" / "Requested" flags in search | Nothing | **Done** (app 0.4.0) |
 | **0.5** | Proper notifications | Nothing: uses the ntfy app already on the phone | |
 | **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | |
 
@@ -48,7 +48,7 @@ The same pattern as Reads.
   Cloudflare's login page.
 - **Notification links** (`CRATE_PUBLIC_URL`) switch to the public address.
 
-## 0.4: Your library
+## 0.4: Your library (done)
 
 - **Server:** a library index, a SQLite table of albums in `/music`.
   - It reads one audio file per album folder (mutagen) for the MusicBrainz release-group ID that Crate writes.

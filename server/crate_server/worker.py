@@ -52,6 +52,7 @@ class Worker:
     def __init__(self, s: Settings, db: D.DB, slskd, mb, notifier, verifier, clock=time.time):
         self.s, self.db, self.slskd, self.mb = s, db, slskd, mb
         self.notifier, self.verifier, self.clock = notifier, verifier, clock
+        self.library = None  # set by the API: the library index, told about each album filed
 
     # ------------------------------------------------------------------ loop
     def recover(self) -> None:
@@ -367,6 +368,11 @@ class Worker:
             tag_file(str(target), release, t, job["rg_mbid"], len(release.tracks), discs)
             self.db.update_download(d["id"], local_path=str(target))
         self._carry_cover_and_tidy(sources, dest)
+        if self.library:
+            try:
+                await self.library.index_folder(dest)
+            except Exception:
+                log.exception("couldn't add %s to the library index", dest)
         self.db.update_job(job_id, status=D.IMPORTED, reason=None)
         self.db.log(job_id, f"complete: {len(release.tracks)} tracks filed in {dest}")
         await self.notifier.send(f"Got it: {artist} – {album}",

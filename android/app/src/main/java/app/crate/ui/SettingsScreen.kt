@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,8 +37,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import app.crate.BuildConfig
 import app.crate.data.Api
+import app.crate.data.LibraryStatus
 import app.crate.data.Prefs
 import app.crate.data.Route
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -114,6 +117,8 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
             }
         }
 
+        LibraryCard(api)
+
         SettingsCard("App", "Crate ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
@@ -133,6 +138,41 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
             }
             update?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
+    }
+}
+
+/** "1,540 albums, scanned 2 h ago", with Rescan. Polls while a scan runs. */
+@Composable
+private fun LibraryCard(api: Api) {
+    var st by remember { mutableStateOf<LibraryStatus?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var tick by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(tick) {
+        while (true) {
+            try { st = api.libraryStatus(); error = null } catch (e: Exception) { error = e.message }
+            if (st?.scanning != true) break
+            delay(2000)
+        }
+    }
+    val s = st
+    val body = when {
+        s == null -> error ?: "Checking…"
+        s.scanning && s.toScan > 0 -> "Scanning: ${s.scanned} of ${s.toScan} folders read"
+        s.scanning -> "Scanning…"
+        s.lastScanAt == null -> "Not scanned yet"
+        else -> "%,d albums, scanned %s".format(s.albums, ago(s.lastScanAt))
+    }
+    SettingsCard("Library", body) {
+        Text("Search marks albums you already have. Albums Crate files are added straight away; " +
+            "the rest of the library is rescanned every night.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        s?.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+        OutlinedButton(enabled = s != null && !s.scanning, onClick = {
+            scope.launch {
+                try { st = api.rescanLibrary(); tick++ } catch (e: Exception) { error = e.message }
+            }
+        }) { Text("Rescan now") }
     }
 }
 
