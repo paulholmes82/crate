@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import app.crate.BuildConfig
 import app.crate.data.Api
 import app.crate.data.Prefs
+import app.crate.data.Route
 import kotlinx.coroutines.launch
 
 @Composable
@@ -44,8 +45,13 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
     var url by remember { mutableStateOf(prefs.serverUrl.ifBlank { "http://" }) }
     var token by remember { mutableStateOf(prefs.token) }
     var showToken by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf<String?>(null) }
-    var ok by remember { mutableStateOf(false) }
+    var remote by remember { mutableStateOf(prefs.remoteUrl) }
+    var accessId by remember { mutableStateOf(prefs.accessId) }
+    var accessSecret by remember { mutableStateOf(prefs.accessSecret) }
+    var showSecret by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var homeResult by remember { mutableStateOf<String?>(null) }
+    var remoteResult by remember { mutableStateOf<String?>(null) }
     var update by remember { mutableStateOf<String?>(null) }
     var apkUrl by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -53,7 +59,7 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        SettingsCard("Crate server", "Where Crate runs on your Mac, for example http://192.168.1.10:8689, and the token from its .env file.") {
+        SettingsCard("At home", "Where Crate runs on your Mac, for example http://192.168.1.10:8689, and the token from its .env file.") {
             OutlinedTextField(url, { url = it }, label = { Text("Server address") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
             OutlinedTextField(token, { token = it }, label = { Text("Token") }, singleLine = true,
@@ -65,17 +71,46 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
                     }
                 },
                 modifier = Modifier.fillMaxWidth())
-            Button(onClick = {
-                prefs.serverUrl = url; prefs.token = token
-                status = "Checking…"; ok = false
+        }
+
+        SettingsCard("Away from home",
+            "Crate through Cloudflare, used when your home address can't be reached. The Client ID and Secret " +
+                "are the Cloudflare Access service token for Crate.") {
+            OutlinedTextField(remote, { remote = it }, label = { Text("Address") }, singleLine = true,
+                placeholder = { Text("https://crate.paulholmes.xyz") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(accessId, { accessId = it }, label = { Text("Client ID") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(accessSecret, { accessSecret = it }, label = { Text("Client Secret") }, singleLine = true,
+                visualTransformation = if (showSecret) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showSecret = !showSecret }) {
+                        Icon(if (showSecret) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            if (showSecret) "Hide secret" else "Show secret")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth())
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = !testing, onClick = {
+                prefs.serverUrl = if (url.trim() == "http://") "" else url
+                prefs.token = token
+                prefs.remoteUrl = remote; prefs.accessId = accessId; prefs.accessSecret = accessSecret
+                accessId = prefs.accessId; accessSecret = prefs.accessSecret // shows any "CF-Access-…:" taken off
+                testing = true; homeResult = null; remoteResult = null
                 scope.launch {
-                    status = try { api.requests(); ok = true; "Connected" } catch (e: Exception) { e.message }
-                    if (ok) onSaved()
+                    homeResult = if (prefs.serverUrl.isBlank()) null else api.test(Route.Home) ?: "Connected"
+                    remoteResult = if (prefs.remoteUrl.isBlank()) null else api.test(Route.Remote) ?: "Connected"
+                    testing = false
+                    if (homeResult == "Connected" || remoteResult == "Connected") onSaved()
                 }
-            }) { Text("Save and test") }
-            status?.let {
-                Text(it, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium)
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (testing) "Testing…" else "Save and test") }
+            homeResult?.let { Result("At home", it) }
+            remoteResult?.let { Result("Away from home", it) }
+            api.route?.let {
+                Text("Now using ${it.label}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -99,6 +134,13 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
             update?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
     }
+}
+
+@Composable
+private fun Result(where: String, message: String) {
+    val ok = message == "Connected"
+    Text("$where: $message", style = MaterialTheme.typography.bodyMedium,
+        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
 }
 
 @Composable

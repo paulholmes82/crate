@@ -105,5 +105,6 @@ dependencies {
     robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -6,8 +6,8 @@ Releases page → Settings → Check for update).
 | Release | What | Needs from Paul | Status |
 |---|---|---|---|
 | **0.2** | Look and feel: Material 3 redesign, search filters, Settings behind the ⋮ menu | Nothing | **Done** |
-| **0.3** | Away from home through Cloudflare | Three steps in the Cloudflare dashboard; pick the hostname | Next |
-| **0.4** | Your library: "In library" / "Requested" flags in search | Nothing | |
+| **0.3** | Away from home through Cloudflare | Three steps in the Cloudflare dashboard | **Done** (app and server); waiting on the dashboard steps |
+| **0.4** | Your library: "In library" / "Requested" flags in search | Nothing | Next |
 | **0.5** | Proper notifications | Nothing: uses the ntfy app already on the phone | |
 | **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | |
 
@@ -28,7 +28,11 @@ Releases page → Settings → Check for update).
   `./gradlew testDebugUnitTest -Pscreenshots=<server url>` renders every screen in light and dark mode to
   `android/app/build/screenshots/` for design review.
 
-## 0.3: Away from home (Cloudflare)
+## 0.3: Away from home (Cloudflare) (done)
+
+Built as planned below. Setup steps are in the README under "Away from home". The hostname is
+`crate.paulholmes.xyz`, and the tunnel target is `http://crate:8689`, because cloudflared shares Docker's
+`docker_default` network with Crate.
 
 The same pattern as Reads.
 

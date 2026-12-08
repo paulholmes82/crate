@@ -37,7 +37,9 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
 - **Share to Crate:** share text from another app (a review, a post) to start a search.
 - **Links:** `crate://get?artist=…&album=…` (or `?mbid=<release group>`) requests an album, and `crate://request/<id>`
   opens one. Crate's ntfy notifications use these.
-- **⋮ → Settings:** the server address (`http://<mac-mini>:8689`) and token, plus **Check for update**.
+- **⋮ → Settings:** the home address (`http://<mac-mini>:8689`) and token, the away-from-home address and Cloudflare
+  service token, plus **Check for update**. The app tries home first, falls back to Cloudflare, and remembers which
+  one worked.
 
 Material 3 throughout. It uses colours from your wallpaper on Android 12+, and light or dark with the system.
 What's next is in [ROADMAP.md](ROADMAP.md).
@@ -96,6 +98,25 @@ cd server
 python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest   # simulates peers that stay queued, stall, lack tracks or send corrupt files
 ```
+
+### Away from home (Cloudflare)
+
+This uses the same pattern as Reads and The Long Run.
+
+1. **Tunnel:** in Cloudflare Zero Trust → Networks → Tunnels, open the existing tunnel and add a public hostname
+   `crate.paulholmes.xyz` → `http://crate:8689`. cloudflared shares Docker's `docker_default` network with Crate.
+2. **Access app:** Access → Applications → add a self-hosted app for `crate.paulholmes.xyz`. Copy its *Application
+   Audience (AUD) tag*.
+3. **Service token for the phone:** Access → Service Auth → create a service token. Then add a policy to the app with
+   action **Service Auth** that allows that token. Enter its Client ID and Secret in the app's Settings, under
+   "Away from home". Keep the secret out of git.
+4. In `~/docker/crate/.env`, set `CRATE_PUBLIC_HOST`, `CRATE_ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`) and
+   `CRATE_ACCESS_AUD`, then restart Crate.
+
+The server checks the Access token itself as a second lock. Requests through the tunnel without a valid one are
+refused, even with the API token, so if the Access app were ever removed Crate wouldn't go public. If
+`CRATE_PUBLIC_HOST` is set without the Access settings, the server refuses to start. Requests on the home network
+aren't checked.
 
 ### Requesting without the app
 

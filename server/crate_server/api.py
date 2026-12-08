@@ -10,10 +10,11 @@ import httpx
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from . import db as D
+from .access import AccessVerifier, token_from, via_tunnel
 from .config import Settings
 from .musicbrainz import MusicBrainz
 from .notify import Notifier
@@ -44,8 +45,14 @@ def job_summary(db: D.DB, row) -> dict:
     return j
 
 
-def create_app(settings: Settings | None = None, worker: Worker | None = None, start_worker: bool = True) -> FastAPI:
+def create_app(settings: Settings | None = None, worker: Worker | None = None, start_worker: bool = True,
+               access: AccessVerifier | None = None) -> FastAPI:
     s = settings or Settings()
+    if s.public_host and not (s.access_team_domain and s.access_aud):
+        # Fail closed: never serve the public hostname without the Access check.
+        raise RuntimeError("CRATE_PUBLIC_HOST is set but CRATE_ACCESS_TEAM_DOMAIN / CRATE_ACCESS_AUD are not")
+    if access is None and s.access_team_domain and s.access_aud:
+        access = AccessVerifier(s.access_team_domain, s.access_aud)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -62,6 +69,18 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             task.cancel()
 
     app = FastAPI(title="crate", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def cloudflare_access(request: Request, call_next):
+        """Through the tunnel, a valid Access token is required on top of the API token."""
+        if via_tunnel(request.headers, s.public_host):
+            if access is None:
+                return JSONResponse({"detail": "Remote access isn't set up on this server"}, status_code=403)
+            r = await access.verify(token_from(request.headers))
+            if not r.ok:
+                log.warning("refused a request through the tunnel: %s", r.why)
+                return JSONResponse({"detail": f"Cloudflare Access check failed ({r.why})"}, status_code=403)
+        return await call_next(request)
 
     def auth(request: Request) -> None:
         if not s.api_token:

@@ -7,6 +7,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -127,50 +131,121 @@ class ApiException(message: String) : IOException(message)
 
 class Prefs(context: Context) {
     private val p = context.getSharedPreferences("crate", Context.MODE_PRIVATE)
+    private fun str(key: String) = p.getString(key, "") ?: ""
+    private fun put(key: String, v: String) = p.edit().putString(key, v.trim()).apply()
+
+    /** On the home network, e.g. http://192.168.1.10:8689 */
     var serverUrl: String
-        get() = p.getString("server", "") ?: ""
-        set(v) = p.edit().putString("server", v.trim().trimEnd('/')).apply()
+        get() = str("server")
+        set(v) = put("server", v.trim().trimEnd('/'))
     var token: String
-        get() = p.getString("token", "") ?: ""
-        set(v) = p.edit().putString("token", v.trim()).apply()
-    val configured get() = serverUrl.isNotBlank()
+        get() = str("token")
+        set(v) = put("token", v)
+
+    /** Away from home, through Cloudflare, e.g. https://crate.example.xyz */
+    var remoteUrl: String
+        get() = str("remote")
+        set(v) = put("remote", v.trim().trimEnd('/'))
+    /** Cloudflare Access service token. Pasting "CF-Access-Client-Id: abc" works as well as "abc". */
+    var accessId: String
+        get() = str("access_id")
+        set(v) = put("access_id", stripHeaderName(v))
+    var accessSecret: String
+        get() = str("access_secret")
+        set(v) = put("access_secret", stripHeaderName(v))
+
+    val configured get() = serverUrl.isNotBlank() || remoteUrl.isNotBlank()
+    val hasRemote get() = remoteUrl.isNotBlank()
 }
+
+internal fun stripHeaderName(raw: String) =
+    raw.trim().replace(Regex("^CF-Access-Client-(Id|Secret)\\s*:\\s*", RegexOption.IGNORE_CASE), "").trim()
+
+private class Answer(val code: Int, val body: String, val location: String, val contentType: String) {
+    /** Cloudflare Access answers a refused service token with (a redirect to) its login page. */
+    val isAccessLogin get() = (code in 300..399 && "cloudflareaccess.com" in location) ||
+        (code in 200..299 && contentType.startsWith("text/html"))
+}
+
+/** Which address the app is talking to. */
+enum class Route(val label: String) { Home("home Wi-Fi"), Remote("Cloudflare") }
 
 // ---------------------------------------------------------------- client
 
 class Api(private val prefs: Prefs) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
+    // The home address gets a short connect timeout: away from home it simply doesn't answer,
+    // and we want to fall back to Cloudflare quickly.
+    private val homeHttp = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS) // album searches wait on MusicBrainz
+        .build()
+    // Through Cloudflare, a refused service token shows up as a redirect to the Access login page:
+    // don't follow it, so we can say what's wrong.
+    private val remoteHttp = homeHttp.newBuilder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false)
         .build()
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val jsonType = "application/json".toMediaType()
 
-    private fun url(path: String, query: Map<String, String> = emptyMap()): okhttp3.HttpUrl {
-        val base = prefs.serverUrl.toHttpUrlOrNull()
-            ?: throw ApiException("Set your Crate server address in Settings")
-        return base.newBuilder().apply {
+    /** The route that last worked; tried first next time. Observable, for Settings. */
+    var route by mutableStateOf<Route?>(null)
+        private set
+
+    private fun base(r: Route) = when (r) {
+        Route.Home -> prefs.serverUrl
+        Route.Remote -> prefs.remoteUrl
+    }.toHttpUrlOrNull()
+
+    private fun routes(only: Route?): List<Route> {
+        val all = Route.entries.filter { base(it) != null && (only == null || it == only) }
+        if (all.isEmpty()) throw ApiException("Set your Crate server address in Settings")
+        return all.sortedBy { if (it == route) 0 else 1 }
+    }
+
+    private fun url(r: Route, path: String, query: Map<String, String>): HttpUrl =
+        base(r)!!.newBuilder().apply {
             path.trim('/').split('/').forEach { addPathSegment(it) }
             query.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build()
-    }
 
-    private suspend fun call(req: Request.Builder): String = withContext(Dispatchers.IO) {
-        if (prefs.token.isNotBlank()) req.header("Authorization", "Bearer ${prefs.token}")
-        try {
-            http.newCall(req.build()).execute().use { r ->
-                val body = r.body?.string().orEmpty()
-                when {
-                    r.isSuccessful -> body
-                    r.code == 401 -> throw ApiException("The server refused the token. Check Settings.")
-                    else -> throw ApiException(detail(body) ?: "Server error ${r.code}")
-                }
+    /**
+     * Sends the request on the last route that worked, and on the other one if that can't connect.
+     * Only connection failures fall through: an answer from the server (even an error) is final.
+     */
+    private suspend fun call(method: String, path: String, query: Map<String, String> = emptyMap(),
+                             body: String? = null, only: Route? = null): String = withContext(Dispatchers.IO) {
+        var failure: IOException? = null
+        for (r in routes(only)) {
+            val req = Request.Builder().url(url(r, path, query))
+                .method(method, body?.toRequestBody(jsonType))
+            if (prefs.token.isNotBlank()) req.header("Authorization", "Bearer ${prefs.token}")
+            if (r == Route.Remote && prefs.accessId.isNotBlank()) {
+                req.header("CF-Access-Client-Id", prefs.accessId)
+                req.header("CF-Access-Client-Secret", prefs.accessSecret)
             }
-        } catch (e: ApiException) {
-            throw e
-        } catch (e: IOException) {
-            throw ApiException("Can't reach the Crate server (${e.message ?: "no connection"})")
+            val a = try {
+                (if (r == Route.Home) homeHttp else remoteHttp).newCall(req.build()).execute().use { resp ->
+                    Answer(resp.code, resp.body?.string().orEmpty(), resp.header("Location").orEmpty(),
+                        resp.header("Content-Type").orEmpty())
+                }
+            } catch (e: IOException) {
+                failure = e
+                continue
+            }
+            route = r
+            return@withContext when {
+                r == Route.Remote && a.isAccessLogin -> throw ApiException(
+                    "Cloudflare didn't accept the service token. Check the Client ID and Secret in Settings.")
+                a.code in 200..299 -> a.body
+                a.code == 401 -> throw ApiException("The server refused the token. Check Settings.")
+                else -> throw ApiException(detail(a.body) ?: "Server error ${a.code}")
+            }
         }
+        if (only == null) route = null
+        throw ApiException(
+            if (prefs.hasRemote) "Can't reach Crate at home or through Cloudflare (${failure?.message ?: "no connection"})"
+            else "Can't reach the Crate server (${failure?.message ?: "no connection"})")
     }
 
     private fun detail(body: String): String? = runCatching {
@@ -179,12 +254,16 @@ class Api(private val prefs: Prefs) {
     }.getOrNull()
 
     private suspend inline fun <reified T> get(path: String, query: Map<String, String> = emptyMap()): T =
-        json.decodeFromString(call(Request.Builder().url(url(path, query))))
+        json.decodeFromString(call("GET", path, query))
 
     private suspend inline fun <reified T> post(path: String, body: String = "{}"): T =
-        json.decodeFromString(call(Request.Builder().url(url(path)).post(body.toRequestBody(jsonType))))
+        json.decodeFromString(call("POST", path, body = body))
 
     suspend fun requests(): List<Job> = get("requests")
+
+    /** Checks one address with the saved settings: null if it works, else what's wrong. */
+    suspend fun test(r: Route): String? =
+        try { call("GET", "requests", only = r); null } catch (e: ApiException) { e.message }
     suspend fun request(id: Int): JobDetail = get("requests/$id")
     suspend fun search(q: String, f: SearchFilters = SearchFilters()): List<Album> = get("search", buildMap {
         put("q", q)
@@ -200,13 +279,13 @@ class Api(private val prefs: Prefs) {
     suspend fun retry(id: Int): Job = post("requests/$id/retry")
     suspend fun pick(id: Int, candidate: Int): Job = post("requests/$id/candidates/$candidate/pick")
     suspend fun cancel(id: Int): Job =
-        json.decodeFromString(call(Request.Builder().url(url("requests/$id")).delete()))
+        json.decodeFromString(call("DELETE", "requests/$id"))
     /** The newest APK on the GitHub Releases page (no token needed: the repository is public). */
     suspend fun latestRelease(repo: String): AppRelease = withContext(Dispatchers.IO) {
         val req = Request.Builder().url("https://api.github.com/repos/$repo/releases/latest")
             .header("Accept", "application/vnd.github+json").build()
         try {
-            http.newCall(req).execute().use { r ->
+            homeHttp.newCall(req).execute().use { r -> // homeHttp follows redirects
                 if (!r.isSuccessful) throw ApiException("No release found (GitHub said ${r.code})")
                 val rel = json.decodeFromString<GithubRelease>(r.body?.string().orEmpty())
                 val m = Regex("""v(.+)-(\d+)$""").find(rel.tag)

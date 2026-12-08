@@ -20,8 +20,11 @@ class Settings(BaseSettings):
 
     # Protects the API. Send as "Authorization: Bearer <token>" or ?token=<token>
     api_token: str = ""
-    # URL this service is reachable at from your phone (used in notification links)
-    public_url: str = "http://localhost:8689"
+    # Away from home through a Cloudflare tunnel + Access app (leave all three empty for home only).
+    # Requests through the tunnel must carry a valid Access token for this app's audience.
+    public_host: str = ""          # e.g. crate.paulholmes.xyz
+    access_team_domain: str = ""   # e.g. your-team.cloudflareaccess.com
+    access_aud: str = ""           # the Access app's Application Audience (AUD) tag
 
     # ntfy (leave ntfy_url empty to disable)
     ntfy_url: str = ""
