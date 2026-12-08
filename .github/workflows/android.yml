@@ -44,9 +44,9 @@ jobs:
       - name: Server tests
         working-directory: server
         run: |
-          sudo apt-get install -y -qq ffmpeg > /dev/null
-          pip install -q -e '.[dev]'
-          pytest -q
+          echo "::group::ffmpeg"; timeout 300 sudo apt-get install -y -qq ffmpeg > /dev/null; echo "::endgroup::"
+          echo "::group::pip"; timeout 300 pip install -q -e '.[dev]'; echo "::endgroup::"
+          timeout 600 pytest -v -p no:cacheprovider
 
       - name: App tests
         working-directory: android
