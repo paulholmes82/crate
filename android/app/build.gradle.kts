@@ -72,6 +72,12 @@ android {
             it.dependsOn(robolectricJars)
             it.systemProperty("robolectric.offline", "true")
             it.systemProperty("robolectric.dependency.dir", robolectricDir.get().asFile.absolutePath)
+            // ./gradlew testDebugUnitTest -Pscreenshots=<server url> renders the screens to build/screenshots
+            (findProperty("screenshots") as String?)?.let { url ->
+                it.systemProperty("crate.screenshots.server", url)
+                it.systemProperty("crate.screenshots.dir", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+                it.outputs.upToDateWhen { false }
+            }
         }
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -92,6 +98,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.palette:palette-ktx:1.0.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     // Must match the SDK the tests run on (NavigationTest: @Config(sdk = [35]))

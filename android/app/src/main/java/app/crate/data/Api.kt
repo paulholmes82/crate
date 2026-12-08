@@ -85,6 +85,7 @@ data class Album(
     val title: String,
     val artist: String,
     val year: String? = null,
+    val date: String? = null,
     val type: String? = null,
     @SerialName("cover_url") val coverUrl: String? = null,
 )
@@ -108,6 +109,17 @@ data class GithubRelease(
 
 /** A published build: tags look like app-v0.1.0-12, where 12 is the build number. */
 data class AppRelease(val versionName: String, val build: Int, val apkUrl: String?)
+
+/** What the Find screen narrows a search by. Empty types means every type. */
+data class SearchFilters(
+    val types: Set<String> = emptySet(), // album, ep, single
+    val field: String = "any",           // any, artist, album
+    val yearFrom: Int? = null,
+    val yearTo: Int? = null,
+    val studioOnly: Boolean = false,
+) {
+    val active get() = this != SearchFilters()
+}
 
 class ApiException(message: String) : IOException(message)
 
@@ -174,7 +186,14 @@ class Api(private val prefs: Prefs) {
 
     suspend fun requests(): List<Job> = get("requests")
     suspend fun request(id: Int): JobDetail = get("requests/$id")
-    suspend fun search(q: String): List<Album> = get("search", mapOf("q" to q))
+    suspend fun search(q: String, f: SearchFilters = SearchFilters()): List<Album> = get("search", buildMap {
+        put("q", q)
+        put("field", f.field)
+        if (f.types.isNotEmpty()) put("type", f.types.joinToString(","))
+        f.yearFrom?.let { put("year_from", it.toString()) }
+        f.yearTo?.let { put("year_to", it.toString()) }
+        if (f.studioOnly) put("studio_only", "true")
+    })
     suspend fun create(album: Album): Job =
         post("requests", json.encodeToString(NewRequest(album.id.ifBlank { null }, album.artist, album.title)))
     suspend fun createByMbid(mbid: String): Job = post("requests", json.encodeToString(NewRequest(mbid)))

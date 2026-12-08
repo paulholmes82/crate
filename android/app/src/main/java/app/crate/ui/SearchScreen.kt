@@ -1,30 +1,46 @@
 package app.crate.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.outlined.ManageSearch
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DockedSearchBar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,73 +48,117 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.crate.data.Album
 import app.crate.data.Api
+import app.crate.data.SearchFilters
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+private val FiltersSaver = listSaver<SearchFilters, Any?>(
+    save = { listOf(it.types.joinToString(","), it.field, it.yearFrom, it.yearTo, it.studioOnly) },
+    restore = {
+        SearchFilters((it[0] as String).split(",").filter(String::isNotEmpty).toSet(), it[1] as String,
+            it[2] as Int?, it[3] as Int?, it[4] as Boolean)
+    },
+)
+
+private val TYPES = listOf("album" to "Albums", "ep" to "EPs", "single" to "Singles")
+private val FIELDS = listOf("any" to "Anywhere", "artist" to "Artist name", "album" to "Album title")
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchScreen(api: Api, initialQuery: String?, onRequested: (Int) -> Unit, onMessage: (String) -> Unit) {
+fun SearchScreen(api: Api, initialQuery: String?, onOpen: (Int) -> Unit, onMessage: (String) -> Unit,
+                 modifier: Modifier = Modifier) {
     var query by rememberSaveable { mutableStateOf(initialQuery.orEmpty()) }
+    var filters by rememberSaveable(stateSaver = FiltersSaver) { mutableStateOf(SearchFilters()) }
     var results by remember { mutableStateOf<List<Album>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var yearDialog by remember { mutableStateOf(false) }
+    var fieldMenu by remember { mutableStateOf(false) }
     val requested = remember { mutableStateMapOf<String, Int>() } // album id -> request id
     val scope = rememberCoroutineScope()
-    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    var running by remember { mutableStateOf<Job?>(null) }
 
     fun run() {
         val q = query.trim()
-        if (q.isEmpty()) return
-        keyboard?.hide()
-        scope.launch {
+        if (q.length < 2) return
+        focus.clearFocus()
+        running?.cancel()
+        running = scope.launch {
             loading = true; error = null
-            try {
-                results = api.search(q)
-            } catch (e: Exception) {
-                error = e.message
-            }
+            try { results = api.search(q, filters) } catch (e: Exception) { error = e.message }
             loading = false
         }
     }
-    LaunchedEffect(initialQuery) {
-        if (!initialQuery.isNullOrBlank()) { query = initialQuery; run() }
-    }
+    LaunchedEffect(initialQuery) { if (!initialQuery.isNullOrBlank()) { query = initialQuery; run() } }
+    LaunchedEffect(filters) { if (results != null || loading) run() }
 
-    Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query, onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            placeholder = { Text("Artist, album, or both (add a year to narrow it)") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) IconButton(onClick = { query = ""; results = null }) {
-                    Icon(Icons.Filled.Clear, "Clear")
-                }
+    Column(modifier.fillMaxSize()) {
+        DockedSearchBar(
+            inputField = {
+                SearchBarDefaults.InputField(
+                    query = query, onQueryChange = { query = it }, onSearch = { run() },
+                    expanded = false, onExpandedChange = {},
+                    placeholder = { Text("Artist or album") },
+                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) IconButton(onClick = { query = ""; results = null; error = null }) {
+                            Icon(Icons.Filled.Clear, "Clear")
+                        }
+                    },
+                )
             },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { run() }),
-        )
-        when {
-            loading -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+            expanded = false, onExpandedChange = {},
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {}
+
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TYPES.forEach { (key, label) ->
+                FilterChip(selected = key in filters.types, label = { Text(label) },
+                    onClick = { filters = filters.copy(types = filters.types.toggle(key)) })
             }
-            error != null -> Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
-            results?.isEmpty() == true -> Text("MusicBrainz has nothing matching that.",
-                color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(16.dp))
+            FilterChip(selected = filters.studioOnly, label = { Text("Studio only") },
+                onClick = { filters = filters.copy(studioOnly = !filters.studioOnly) })
+            Box {
+                FilterChip(selected = filters.field != "any", onClick = { fieldMenu = true },
+                    label = { Text(if (filters.field == "any") "Search in" else FIELDS.first { it.first == filters.field }.second) },
+                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(FilterChipDefaults.IconSize)) })
+                DropdownMenu(expanded = fieldMenu, onDismissRequest = { fieldMenu = false }) {
+                    FIELDS.forEach { (key, label) ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { filters = filters.copy(field = key); fieldMenu = false },
+                            leadingIcon = { if (filters.field == key) Icon(Icons.Filled.Check, null) })
+                    }
+                }
+            }
+            FilterChip(selected = filters.yearFrom != null || filters.yearTo != null, onClick = { yearDialog = true },
+                label = { Text(yearLabel(filters)) },
+                trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(FilterChipDefaults.IconSize)) })
+            if (filters.active) AssistChip(onClick = { filters = SearchFilters() }, label = { Text("Clear") })
         }
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(results.orEmpty(), key = { it.id }) { album ->
-                AlbumRow(album, requested[album.id], onOpen = onRequested) {
+
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+        val list = results
+        when {
+            error != null -> EmptyState(Icons.Outlined.SearchOff, "Search didn't work", error!!)
+            list == null && !loading -> EmptyState(Icons.Outlined.ManageSearch, "Find music",
+                "Search MusicBrainz for any album, EP or single, then tap Get. Add a year to narrow it, like \"hammock 2026\".")
+            list != null && list.isEmpty() && !loading -> EmptyState(Icons.Outlined.SearchOff, "No matches",
+                if (filters.active) "Try clearing some filters." else "MusicBrainz has nothing matching that.")
+        }
+        LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+            items(list.orEmpty(), key = { it.id }) { album ->
+                AlbumItem(album, requested[album.id], onOpen) {
                     scope.launch {
                         try {
                             val job = api.create(album)
@@ -112,23 +172,70 @@ fun SearchScreen(api: Api, initialQuery: String?, onRequested: (Int) -> Unit, on
             }
         }
     }
+
+    if (yearDialog) YearDialog(filters.yearFrom, filters.yearTo, onDismiss = { yearDialog = false }) { from, to ->
+        filters = filters.copy(yearFrom = from, yearTo = to); yearDialog = false
+    }
+}
+
+private fun Set<String>.toggle(k: String) = if (k in this) this - k else this + k
+
+private fun yearLabel(f: SearchFilters) = when {
+    f.yearFrom != null && f.yearFrom == f.yearTo -> "${f.yearFrom}"
+    f.yearFrom != null && f.yearTo != null -> "${f.yearFrom}–${f.yearTo}"
+    f.yearFrom != null -> "Since ${f.yearFrom}"
+    f.yearTo != null -> "Up to ${f.yearTo}"
+    else -> "Year"
 }
 
 @Composable
-private fun AlbumRow(album: Album, requestId: Int?, onOpen: (Int) -> Unit, onGet: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Cover(album.coverUrl, 56.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(album.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(album.artist, album.year, album.type).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Spacer(Modifier.width(8.dp))
-        if (requestId != null) IconButton(onClick = { onOpen(requestId) }) {
-            Icon(Icons.Filled.Check, "Requested, open it", tint = MaterialTheme.colorScheme.primary)
-        }
-        else FilledTonalButton(onClick = onGet) { Text("Get") }
-    }
+private fun YearDialog(from: Int?, to: Int?, onDismiss: () -> Unit, onApply: (Int?, Int?) -> Unit) {
+    var a by remember { mutableStateOf(from?.toString().orEmpty()) }
+    var b by remember { mutableStateOf(to?.toString().orEmpty()) }
+    fun year(s: String) = s.trim().toIntOrNull()?.takeIf { it in 1900..2100 }
+    val valid = (a.isBlank() || year(a) != null) && (b.isBlank() || year(b) != null)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Release year") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Leave one empty for an open range. The same year in both means just that year.",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(a, { a = it.take(4) }, label = { Text("From") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(b, { b = it.take(4) }, label = { Text("To") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = valid, onClick = {
+            val x = year(a); val y = year(b)
+            if (x != null && y != null && x > y) onApply(y, x) else onApply(x, y)
+        }) { Text("Apply") } },
+        dismissButton = { TextButton(onClick = { onApply(null, null) }) { Text("Any year") } },
+    )
+}
+
+@Composable
+private fun AlbumItem(album: Album, requestId: Int?, onOpen: (Int) -> Unit, onGet: () -> Unit) {
+    ListItem(
+        modifier = if (requestId != null) Modifier.clickable { onOpen(requestId) } else Modifier,
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+        leadingContent = { Cover(album.coverUrl, 56.dp) },
+        headlineContent = { Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                Text(listOfNotNull(album.artist, album.year, album.type).joinToString(" · "),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                upcoming(album.date)?.let {
+                    Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        },
+        trailingContent = {
+            if (requestId != null) Icon(Icons.Filled.Check, "Requested", tint = MaterialTheme.colorScheme.primary)
+            else FilledTonalButton(onClick = onGet) { Text("Get") }
+        },
+    )
 }

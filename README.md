@@ -28,14 +28,19 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
 
 ## The app
 
-- **Requests:** everything you've asked for, with live progress, refreshed every few seconds.
-- **Find:** search MusicBrainz. Add a year to narrow it ("hammock 2026"). Then tap **Get**.
-- **Request detail:** what's happening and why. It also has **Search again now**, **Cancel**, and the sources found
-  with **Use this**.
+- **Requests:** everything you've asked for, grouped (Needs you · In progress · Waiting · In library · Not found), with
+  live progress. The tab shows a badge when something needs you.
+- **Find:** search MusicBrainz, then tap **Get**. The filter chips narrow it: Albums / EPs / Singles, Studio only,
+  where to search (artist or album title) and a year or year range. Typing a year ("hammock 2026") also works.
+- **Request detail:** what's happening and why, with **Search again**, **Cancel request**, and the sources found with
+  **Use this**.
 - **Share to Crate:** share text from another app (a review, a post) to start a search.
-- **Links:** `crate://get?artist=…&album=…` (or `?mbid=<release group>`) requests an album, and
-  `crate://request/<id>` opens one. Crate's ntfy notifications use these.
-- **Settings:** the server address (`http://<mac-mini>:8689`) and token, plus **Check for update**.
+- **Links:** `crate://get?artist=…&album=…` (or `?mbid=<release group>`) requests an album, and `crate://request/<id>`
+  opens one. Crate's ntfy notifications use these.
+- **⋮ → Settings:** the server address (`http://<mac-mini>:8689`) and token, plus **Check for update**.
+
+Material 3 throughout. It uses colours from your wallpaper on Android 12+, and light or dark with the system.
+What's next is in [ROADMAP.md](ROADMAP.md).
 
 ### Building and installing
 
@@ -55,7 +60,8 @@ To build locally instead (JDK 17 and the Android SDK):
 
 ```sh
 cd android
-./gradlew testDebugUnitTest  # the app on the JVM (Robolectric): navigation between tabs, first launch
+./gradlew testDebugUnitTest  # the app on the JVM (Robolectric): navigation, first launch, filters
+./gradlew testDebugUnitTest -Pscreenshots=http://<server>:8689  # also renders every screen to app/build/screenshots
 ./gradlew assembleRelease    # → app/build/outputs/apk/release/app-release.apk
 ```
 
@@ -103,7 +109,7 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 
 | Method | Path | |
 |---|---|---|
-| GET | `/search?q=` | Albums from MusicBrainz |
+| GET | `/search?q=…` | Albums from MusicBrainz. Optional: `field` (any, artist, album), `type` (e.g. `album,ep`), `year_from`, `year_to`, `studio_only` |
 | POST | `/requests` | New request: `{artist, album}` or `{release_group_mbid}`. Returns the open request if there is one already |
 | GET | `/add?artist=&album=&mbid=` | The same, as a link |
 | GET | `/requests` | List with progress |

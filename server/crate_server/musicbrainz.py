@@ -57,28 +57,50 @@ class MusicBrainz:
                                     "date": rg.get("first-release-date") or ""}, s
         return best if best_score >= 0.75 else None
 
-    async def search(self, text: str, limit: int = 25) -> list[dict]:
+    async def search(self, text: str, limit: int = 25, *, field: str = "any", types: list[str] | None = None,
+                     year_from: int | None = None, year_to: int | None = None,
+                     studio_only: bool = False) -> list[dict]:
         """Album search for the app.
 
-        "hammock" lists Hammock's own releases, newest first, before anything else
-        named Hammock. A 4-digit year in the text ("hammock 2026") filters by year.
+        field: "any" lists the artist's own releases (newest first) before anything else
+        that matches; "artist" lists only releases by that artist; "album" matches titles only.
+        types: primary types to keep, e.g. ["album", "ep"]. A 4-digit year in the text
+        ("hammock 2026") works like year_from = year_to = 2026. studio_only drops
+        compilations, live albums, remixes, soundtracks and the like.
         """
         words = text.split()
         years = [w for w in words if re.fullmatch(r"(19|20)\d\d", w)]
-        rest = " ".join(w for w in words if w not in years) or text
-        year_q = f" AND firstreleasedate:[{years[0]} TO {years[0]}-12-31]" if years else ""
+        rest = text
+        if years and year_from is None and year_to is None:  # "hammock 2026"
+            year_from = year_to = int(years[0])
+            rest = " ".join(w for w in words if w not in years) or text
+        filters = ""
+        if year_from or year_to:
+            lo = f"{year_from}" if year_from else "*"
+            hi = f"{year_to}-12-31" if year_to else "*"
+            filters += f" AND firstreleasedate:[{lo} TO {hi}]"
+        kinds = [t.lower() for t in (types or []) if t.lower() in ("album", "ep", "single", "broadcast", "other")]
+        if kinds:
+            filters += " AND primarytype:(" + " OR ".join(kinds) + ")"
         esc = _lucene_escape(rest)
 
-        by_artist = await self._get("/release-group", {"query": f'artist:"{esc}"{year_q}', "limit": 100})
-        exact = [rg for rg in by_artist.get("release-groups", [])
-                 if any(norm(c.get("name", "")) == norm(rest) or norm(c.get("artist", {}).get("name", "")) == norm(rest)
-                        for c in rg.get("artist-credit", []))]
-        exact.sort(key=lambda rg: rg.get("first-release-date") or "", reverse=True)
+        exact: list[dict] = []
+        if field in ("any", "artist"):
+            by_artist = await self._get("/release-group", {"query": f'artist:"{esc}"{filters}', "limit": 100})
+            exact = [rg for rg in by_artist.get("release-groups", [])
+                     if any(norm(c.get("name", "")) == norm(rest)
+                            or norm(c.get("artist", {}).get("name", "")) == norm(rest)
+                            for c in rg.get("artist-credit", []))]
+            exact.sort(key=lambda rg: rg.get("first-release-date") or "", reverse=True)
+        general: dict = {}
+        if field == "any":
+            general = await self._get("/release-group", {"query": f"({esc}){filters}", "limit": limit})
+        elif field == "album":
+            general = await self._get("/release-group", {"query": f'releasegroup:"{esc}"{filters}', "limit": limit})
 
-        general = await self._get("/release-group", {"query": f"({esc}){year_q}", "limit": limit})
         seen, out = set(), []
         for rg in exact + general.get("release-groups", []):
-            if rg["id"] in seen:
+            if rg["id"] in seen or (studio_only and rg.get("secondary-types")):
                 continue
             seen.add(rg["id"])
             credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
@@ -87,6 +109,7 @@ class MusicBrainz:
                 "title": rg["title"],
                 "artist": credit,
                 "year": (rg.get("first-release-date") or "")[:4] or None,
+                "date": rg.get("first-release-date") or None,
                 "type": " + ".join(filter(None, [rg.get("primary-type")] + rg.get("secondary-types", []))) or None,
                 "cover_url": f"https://coverartarchive.org/release-group/{rg['id']}/front-250",
             })

@@ -90,3 +90,40 @@ def test_tagging_writes_musicbrainz_fields(tmp_path):
     t = ID3(tmp_path / "t.mp3")
     assert str(t["TALB"]) == "Album" and str(t["TRCK"]) == "1/1"
     assert t.getall("UFID")[0].data == b"rec-1"
+
+
+def _mb_with(queries):
+    from crate_server.musicbrainz import MusicBrainz
+
+    def handler(req: httpx.Request):
+        queries.append(req.url.params["query"])
+        rgs = [
+            {"id": "a", "title": "Universalis", "first-release-date": "2017-09-22", "primary-type": "Album",
+             "artist-credit": [{"name": "Hammock", "artist": {"name": "Hammock"}}]},
+            {"id": "b", "title": "Live in Nashville", "first-release-date": "2019", "primary-type": "Album",
+             "secondary-types": ["Live"], "artist-credit": [{"name": "Hammock", "artist": {"name": "Hammock"}}]},
+        ]
+        return httpx.Response(200, json={"release-groups": rgs})
+
+    mb = MusicBrainz("https://mb.test/ws/2", "test",
+                     client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    mb._last = -10.0
+    return mb
+
+
+def test_search_filters_build_the_musicbrainz_query():
+    queries = []
+    mb = _mb_with(queries)
+    out = asyncio.run(mb.search("hammock", field="artist", types=["album", "ep", "bogus"],
+                                year_from=2015, year_to=2020, studio_only=True))
+    assert queries == ['artist:"hammock" AND firstreleasedate:[2015 TO 2020-12-31] AND primarytype:(album OR ep)']
+    assert [r["id"] for r in out] == ["a"]  # the live album is dropped
+
+    queries.clear()
+    asyncio.run(mb.search("hammock 2026"))  # a year in the text filters by that year
+    assert queries[0] == 'artist:"hammock" AND firstreleasedate:[2026 TO 2026-12-31]'
+    assert queries[1] == "(hammock) AND firstreleasedate:[2026 TO 2026-12-31]"
+
+    queries.clear()
+    asyncio.run(mb.search("1989", field="album", year_from=2014))  # explicit years keep "1989" as text
+    assert queries == ['releasegroup:"1989" AND firstreleasedate:[2014 TO *]']

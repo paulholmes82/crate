@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Crate" parent="android:Theme.Material.NoActionBar">
+    <!-- Only the window behind Compose: the real theme is CrateTheme (Material 3, Compose). -->
+    <style name="Theme.Crate" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowBackground">@color/crate_background</item>

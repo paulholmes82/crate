@@ -6,15 +6,22 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -22,6 +29,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +38,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.layout.padding
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -37,7 +51,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.crate.data.Album
 import app.crate.data.Api
+import app.crate.data.Jobs
 import app.crate.data.Prefs
 import app.crate.ui.CrateTheme
 import app.crate.ui.DetailScreen
@@ -97,6 +113,7 @@ private object Routes {
     const val SETTINGS = "settings"
     fun search(q: String? = null) = if (q == null) "search" else "search?q=${Uri.encode(q)}"
     fun detail(id: Int) = "request/$id"
+    val TABS = setOf(REQUESTS, SEARCH)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -110,6 +127,11 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
     val route = entry?.destination?.route
     // NavHost sets up its graph during the first composition; navigating before that throws.
     val navReady = entry != null
+    val jobs = remember { Jobs(api) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+    // Keep the request list (and the tab badge) fresh while the app is on screen.
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { jobs.poll() } }
 
     LaunchedEffect(incoming, navReady) {
         if (!navReady) return@LaunchedEffect
@@ -118,7 +140,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
             is Incoming.Search -> nav.navigate(Routes.search(i.text)) { launchSingleTop = true }
             is Incoming.Get -> try {
                 val job = if (i.mbid != null) api.createByMbid(i.mbid)
-                else api.create(app.crate.data.Album(id = "", title = i.album, artist = i.artist))
+                else api.create(Album(id = "", title = i.album, artist = i.artist))
                 say("Getting ${job.album}")
                 nav.navigate(Routes.detail(job.id))
             } catch (e: Exception) {
@@ -130,68 +152,81 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
     }
     LaunchedEffect(navReady) { if (navReady && !prefs.configured) nav.navigate(Routes.SETTINGS) }
 
+    val collapsing = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var menu by remember { mutableStateOf(false) }
+    val overflow: @Composable () -> Unit = {
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More options") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                    onClick = { menu = false; nav.navigate(Routes.SETTINGS) { launchSingleTop = true } })
+            }
+        }
+    }
+    val back: @Composable () -> Unit = {
+        IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+    }
+
     Scaffold(
+        modifier = if (route == Routes.REQUESTS) Modifier.nestedScroll(collapsing.nestedScrollConnection) else Modifier,
         topBar = {
-            TopAppBar(
-                title = { Text(when (route) {
-                    Routes.SEARCH -> "Find music"
-                    Routes.DETAIL -> "Request"
-                    Routes.SETTINGS -> "Settings"
-                    else -> "Crate"
-                }) },
-                navigationIcon = {
-                    if (route == Routes.DETAIL) IconButton(onClick = { nav.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                    }
-                },
-            )
+            when (route) {
+                Routes.REQUESTS -> LargeTopAppBar(title = { Text("Requests") }, actions = { overflow() },
+                    scrollBehavior = collapsing)
+                Routes.SEARCH -> TopAppBar(title = { Text("Find music") }, actions = { overflow() })
+                Routes.SETTINGS -> TopAppBar(title = { Text("Settings") }, navigationIcon = back)
+                else -> {}
+            }
         },
-        bottomBar = { BottomBar(nav, route) },
+        bottomBar = { if (route == null || route in Routes.TABS) BottomBar(nav, route, jobs.needsYou) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
-        NavHost(nav, startDestination = Routes.REQUESTS, modifier = Modifier.padding(pad)) {
+        val content = if (route == Routes.DETAIL) Modifier.padding(bottom = pad.calculateBottomPadding()) else Modifier.padding(pad)
+        NavHost(nav, startDestination = Routes.REQUESTS, modifier = content) {
             composable(Routes.REQUESTS) {
-                RequestsScreen(api, onOpen = { nav.navigate(Routes.detail(it)) }, onSettings = { nav.navigate(Routes.SETTINGS) })
+                RequestsScreen(jobs, onOpen = { nav.navigate(Routes.detail(it)) },
+                    onFind = { nav.navigate(Routes.search()) { popUpTo(Routes.REQUESTS); launchSingleTop = true } },
+                    onSettings = { nav.navigate(Routes.SETTINGS) }, modifier = Modifier.testTag("screen-requests"))
             }
             composable(Routes.SEARCH, arguments = listOf(navArgument("q") { type = NavType.StringType; nullable = true })) {
-                SearchScreen(api, it.arguments?.getString("q"), onRequested = { id -> nav.navigate(Routes.detail(id)) }, onMessage = say)
+                SearchScreen(api, it.arguments?.getString("q"), onOpen = { id -> nav.navigate(Routes.detail(id)) },
+                    onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
+                    modifier = Modifier.testTag("screen-find"))
             }
             composable(Routes.DETAIL, arguments = listOf(navArgument("id") { type = NavType.IntType })) {
-                DetailScreen(api, it.arguments!!.getInt("id"), onMessage = say)
+                DetailScreen(api, it.arguments!!.getInt("id"), onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
+                    onBack = { nav.popBackStack() }, modifier = Modifier.testTag("screen-detail"))
             }
             composable(Routes.SETTINGS) {
-                SettingsScreen(prefs, api, onSaved = { say("Connected to Crate") })
+                SettingsScreen(prefs, api, onSaved = { say("Connected to Crate"); scope.launch { jobs.refresh() } },
+                    modifier = Modifier.testTag("screen-settings"))
             }
         }
     }
 }
 
 @Composable
-private fun BottomBar(nav: NavHostController, route: String?) {
+private fun BottomBar(nav: NavHostController, route: String?, needsYou: Int) {
     NavigationBar {
-        listOf(
-            Triple(Routes.REQUESTS, "Requests", Icons.Filled.LibraryMusic),
-            Triple(Routes.SEARCH, "Find", Icons.Filled.Search),
-            Triple(Routes.SETTINGS, "Settings", Icons.Filled.Settings),
-        ).forEach { (r, label, icon) ->
-            NavigationBarItem(
-                selected = route == r,
-                onClick = {
-                    // Requests is the home tab: go back to it. The other tabs sit directly on top of it.
-                    // (No saveState/restoreState: restoring the home tab's saved state brought back
-                    // whatever tab had been on top of it, e.g. Settings after first launch.)
-                    if (r == Routes.REQUESTS) {
-                        if (!nav.popBackStack(Routes.REQUESTS, inclusive = false)) nav.navigate(Routes.REQUESTS)
-                    } else if (route != r) {
-                        nav.navigate(if (r == Routes.SEARCH) Routes.search() else r) {
-                            popUpTo(Routes.REQUESTS)
-                            launchSingleTop = true
-                        }
-                    }
-                },
-                icon = { Icon(icon, null) },
-                label = { Text(label) },
-            )
-        }
+        NavigationBarItem(
+            selected = route == Routes.REQUESTS,
+            onClick = { if (!nav.popBackStack(Routes.REQUESTS, inclusive = false)) nav.navigate(Routes.REQUESTS) },
+            icon = {
+                BadgedBox(badge = { if (needsYou > 0) Badge { Text("$needsYou") } }) {
+                    Icon(if (route == Routes.REQUESTS) Icons.Filled.LibraryMusic else Icons.Outlined.LibraryMusic, null)
+                }
+            },
+            label = { Text("Requests") },
+        )
+        NavigationBarItem(
+            selected = route == Routes.SEARCH,
+            onClick = {
+                // The other tab sits directly on top of Requests. No saveState/restoreState: restoring
+                // Requests' saved state used to bring back whatever had been on top of it (0.1.0 bug).
+                if (route != Routes.SEARCH) nav.navigate(Routes.search()) { popUpTo(Routes.REQUESTS); launchSingleTop = true }
+            },
+            icon = { Icon(Icons.Filled.Search, null) },
+            label = { Text("Find") },
+        )
     }
 }

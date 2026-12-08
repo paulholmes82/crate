@@ -4,6 +4,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Rule
@@ -20,28 +22,42 @@ class NavigationTest {
     val rule = createAndroidComposeRule<MainActivity>()
 
     private fun tab(name: String) = rule.onNode(hasText(name) and hasClickAction())
-
-    private fun onRequests() = rule.onNodeWithText("Crate").assertIsDisplayed() // the Requests title
-    private fun onSettings() = rule.onNodeWithText("Server address").assertIsDisplayed()
-
-    @Test
-    fun firstLaunchOpensSettingsThenRequestsTabWorks() {
-        onSettings()
-        tab("Requests").performClick()
-        onRequests()
+    private fun on(screen: String) = rule.onNodeWithTag("screen-$screen").assertIsDisplayed()
+    private fun back() = rule.onNodeWithContentDescription("Back").performClick()
+    private fun openSettings() {
+        rule.onNodeWithContentDescription("More options").performClick()
+        rule.onNodeWithText("Settings").performClick()
     }
 
     @Test
-    fun everyTabCanBeReachedFromEveryOther() {
-        val tabs = listOf("Requests", "Find", "Settings")
-        val check = mapOf(
-            "Requests" to ::onRequests,
-            "Find" to { rule.onNodeWithText("Find music").assertIsDisplayed() },
-            "Settings" to ::onSettings,
-        )
-        for (from in tabs) for (to in tabs) {
-            tab(from).performClick(); check.getValue(from)()
-            tab(to).performClick(); check.getValue(to)()
+    fun firstLaunchOpensSettingsAndBackGoesToRequests() {
+        on("settings")
+        rule.onNodeWithText("Requests").assertDoesNotExist() // no bottom bar on Settings
+        back()
+        on("requests")
+        tab("Find").performClick(); on("find")
+        tab("Requests").performClick(); on("requests") // the 0.1.0 bug: this used to show Settings
+    }
+
+    @Test
+    fun tabsAndTheSettingsMenuWorkFromEverywhere() {
+        back(); on("requests")
+        repeat(2) {
+            for (from in listOf("Requests", "Find")) {
+                tab(from).performClick(); on(if (from == "Find") "find" else "requests")
+                openSettings(); on("settings")
+                back(); on(if (from == "Find") "find" else "requests")
+            }
+        }
+        tab("Find").performClick(); tab("Find").performClick(); on("find") // tapping the current tab is harmless
+        tab("Requests").performClick(); on("requests")
+    }
+
+    @Test
+    fun findShowsItsFilters() {
+        back(); tab("Find").performClick()
+        listOf("Albums", "EPs", "Singles", "Studio only", "Search in", "Year").forEach {
+            rule.onNodeWithText(it).assertIsDisplayed()
         }
     }
 }

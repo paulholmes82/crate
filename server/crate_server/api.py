@@ -94,13 +94,18 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         return {"ok": True}
 
     @app.get("/search", dependencies=[Depends(auth)])
-    async def search(q: str, w: Worker = Depends(W)):
-        """Albums on MusicBrainz matching free text, for the app's search screen."""
+    async def search(q: str, field: str = "any", type: str = "", year_from: int | None = None,
+                     year_to: int | None = None, studio_only: bool = False, w: Worker = Depends(W)):
+        """Albums on MusicBrainz matching free text, for the app's search screen.
+        type: comma-separated primary types (album,ep,single); field: any | artist | album."""
         q = q.strip()
         if len(q) < 2:
             return []
+        if field not in ("any", "artist", "album"):
+            raise HTTPException(422, "field must be any, artist or album")
         try:
-            return await w.mb.search(q)
+            return await w.mb.search(q, field=field, types=[t for t in type.split(",") if t],
+                                     year_from=year_from, year_to=year_to, studio_only=studio_only)
         except httpx.HTTPError:
             raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
 
