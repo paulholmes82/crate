@@ -168,8 +168,8 @@ class Prefs(context: Context) {
 
     /** Away from home, through Cloudflare, e.g. https://crate.example.xyz */
     var remoteUrl: String
-        get() = str("remote")
-        set(v) = put("remote", v.trim().trimEnd('/'))
+        get() = str("remote").let(::cloudflareAddress)
+        set(v) = put("remote", cloudflareAddress(v))
     /** Cloudflare Access service token. Pasting "CF-Access-Client-Id: abc" works as well as "abc". */
     var accessId: String
         get() = str("access_id")
@@ -209,6 +209,21 @@ class Prefs(context: Context) {
     val hasRemote get() = remoteUrl.isNotBlank()
 }
 
+/** Cloudflare only serves Crate over https: "crate.example.xyz" and "http://crate.example.xyz" both mean https. */
+internal fun cloudflareAddress(raw: String): String {
+    val v = raw.trim().trimEnd('/')
+    return when {
+        v.isBlank() -> ""
+        v.startsWith("https://", ignoreCase = true) -> v
+        // Kept as typed: a local address (only ever used for testing)
+        v.startsWith("http://", ignoreCase = true) &&
+            Regex("""^http://(localhost|\d+\.\d+\.\d+\.\d+|\[[0-9a-f:]+\])(:\d+)?(/.*)?$""",
+                RegexOption.IGNORE_CASE).matches(v) -> v
+        v.startsWith("http://", ignoreCase = true) -> "https://" + v.substring(7)
+        else -> "https://$v"
+    }
+}
+
 internal fun stripHeaderName(raw: String) =
     raw.trim().replace(Regex("^CF-Access-Client-(Id|Secret)\\s*:\\s*", RegexOption.IGNORE_CASE), "").trim()
 
@@ -242,9 +257,12 @@ class Api(private val prefs: Prefs) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val jsonType = "application/json".toMediaType()
 
-    /** The route that last worked; tried first next time. Observable, for Settings. */
+    /** The route that last worked. Observable, for Settings. */
     var route by mutableStateOf<Route?>(null)
         private set
+    /** When home last failed to connect. Home is tried first again a minute later (say, after Crate restarts). */
+    private var homeFailedAt = 0L
+    internal var clock: () -> Long = System::currentTimeMillis
 
     private fun base(r: Route) = when (r) {
         Route.Home -> prefs.serverUrl
@@ -254,7 +272,8 @@ class Api(private val prefs: Prefs) {
     private fun routes(only: Route?): List<Route> {
         val all = Route.entries.filter { base(it) != null && (only == null || it == only) }
         if (all.isEmpty()) throw ApiException("Set your Crate server address in Settings")
-        return all.sortedBy { if (it == route) 0 else 1 }
+        val homeDown = clock() - homeFailedAt < 60_000
+        return all.sortedBy { if (it == Route.Home && !homeDown) 0 else if (it == Route.Home) 2 else 1 }
     }
 
     private fun url(r: Route, path: String, query: Map<String, String>): HttpUrl =
@@ -285,8 +304,15 @@ class Api(private val prefs: Prefs) {
                 }
             } catch (e: IOException) {
                 failure = e
+                if (r == Route.Home) homeFailedAt = clock()
                 continue
             }
+            if (r == Route.Remote && a.code in 300..399 && !a.isAccessLogin) {
+                // Not Crate answering (Crate never redirects): treat it like a failed connection.
+                failure = IOException("Cloudflare redirected to ${a.location.ifBlank { "somewhere else" }}")
+                continue
+            }
+            if (r == Route.Home) homeFailedAt = 0
             route = r
             return@withContext when {
                 r == Route.Remote && a.isAccessLogin -> throw ApiException(

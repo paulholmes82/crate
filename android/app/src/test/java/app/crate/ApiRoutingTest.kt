@@ -5,6 +5,7 @@ import app.crate.data.Api
 import app.crate.data.ApiException
 import app.crate.data.Prefs
 import app.crate.data.Route
+import app.crate.data.cloudflareAddress
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -67,8 +68,51 @@ class ApiRoutingTest {
         assertEquals("abc.access", req.getHeader("CF-Access-Client-Id")) // header name stripped
         assertEquals("s3cret", req.getHeader("CF-Access-Client-Secret"))
         assertEquals("Bearer tok", req.getHeader("Authorization"))
-        api.requests() // remembered: straight to Cloudflare
+        api.requests() // home failed moments ago: straight to Cloudflare
         assertEquals(2, remote.requestCount)
+    }
+
+    @Test
+    fun goesBackHomeOnceHomeIsBack_evenAfterUsingCloudflare() = runBlocking {
+        // The 0.5.0 bug: Crate restarted, the app switched to Cloudflare, and stayed there.
+        prefs.serverUrl = home.url("/").toString(); prefs.remoteUrl = remote.url("/").toString()
+        var now = 1_000_000L
+        val api = Api(prefs).also { it.clock = { now } }
+        home.shutdown() // Crate restarting
+        remote.enqueue(ok())
+        api.requests()
+        assertEquals(Route.Remote, api.route)
+        val back = MockWebServer().apply { start(home.port) } // Crate is back, same address
+        try {
+            back.enqueue(ok())
+            now += 61_000
+            api.requests()
+            assertEquals(Route.Home, api.route)
+            assertEquals(1, remote.requestCount)
+        } finally { back.shutdown() }
+    }
+
+    @Test
+    fun aRedirectFromCloudflareIsNotAnAnswer_homeIsTriedInstead() = runBlocking {
+        // e.g. http:// typed for the away address: Cloudflare redirects to https
+        prefs.serverUrl = home.url("/").toString(); prefs.remoteUrl = remote.url("/").toString()
+        val api = Api(prefs)
+        home.shutdown()
+        remote.enqueue(MockResponse().setResponseCode(301).setHeader("Location", "https://crate.example.xyz/requests"))
+        val e = runCatching { api.requests() }.exceptionOrNull()
+        assertTrue(e?.message, e is ApiException && "redirected to https://crate.example.xyz" in e.message!!)
+        assertTrue(e!!.message!!.startsWith("Can't reach Crate at home or through Cloudflare"))
+    }
+
+    @Test
+    fun theAwayAddressIsAlwaysHttps() {
+        assertEquals("https://crate.example.xyz", cloudflareAddress("http://crate.example.xyz/"))
+        assertEquals("https://crate.example.xyz", cloudflareAddress("crate.example.xyz"))
+        assertEquals("https://crate.example.xyz", cloudflareAddress(" https://crate.example.xyz "))
+        assertEquals("http://127.0.0.1:8689", cloudflareAddress("http://127.0.0.1:8689"))
+        assertEquals("", cloudflareAddress(" "))
+        prefs.remoteUrl = "http://crate.example.xyz"
+        assertEquals("https://crate.example.xyz", prefs.remoteUrl)
     }
 
     @Test
