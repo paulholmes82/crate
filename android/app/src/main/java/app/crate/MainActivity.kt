@@ -5,6 +5,14 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import app.crate.push.Push
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.os.Build
+import android.content.pm.PackageManager
+import android.Manifest
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
@@ -130,6 +138,20 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
     val jobs = remember { Jobs(api) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
+    // Notifications: once the server is set up, ask to post them (Android 13+), then register with the ntfy app.
+    val activity = LocalContext.current as ComponentActivity
+    var serverSet by remember { mutableStateOf(prefs.configured) }
+    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        Push.start(activity)
+    }
+    LaunchedEffect(serverSet) {
+        if (!serverSet) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(activity,
+                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else Push.start(activity)
+    }
+
     // Keep the request list (and the tab badge) fresh while the app is on screen.
     LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { jobs.poll() } }
 
@@ -198,7 +220,10 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                     onBack = { nav.popBackStack() }, modifier = Modifier.testTag("screen-detail"))
             }
             composable(Routes.SETTINGS) {
-                SettingsScreen(prefs, api, onSaved = { say("Connected to Crate"); scope.launch { jobs.refresh() } },
+                SettingsScreen(prefs, api, onSaved = {
+                    say("Connected to Crate"); scope.launch { jobs.refresh() }
+                    if (serverSet) Push.start(activity) else serverSet = true // tell the (new) server where to push
+                },
                     modifier = Modifier.testTag("screen-settings"))
             }
         }

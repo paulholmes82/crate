@@ -2,6 +2,12 @@ package app.crate.ui
 
 import android.content.Intent
 import android.net.Uri
+import app.crate.push.Push
+import app.crate.push.Delivery
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -117,6 +123,8 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
             }
         }
 
+        NotificationsCard(api)
+
         LibraryCard(api)
 
         SettingsCard("App", "Crate ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})") {
@@ -138,6 +146,55 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
             }
             update?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
+    }
+}
+
+/** How notifications reach this phone, with a test and a way into Android's per-channel settings. */
+@Composable
+private fun NotificationsCard(api: Api) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var result by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    // Re-read when the screen comes back (say, after changing Android's notification settings).
+    var refresh by remember { mutableStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { refresh++ } }
+    val (delivery, problem) = remember(refresh, result) { Push.delivery(context) to Prefs(context).pushProblem }
+    val body = when (delivery) {
+        Delivery.Instant -> "Instant, through the ntfy app."
+        Delivery.Checking -> "Checking for news every 15 minutes."
+        Delivery.Off -> "Off. Allow Crate's notifications in Android's settings."
+    }
+    SettingsCard("Notifications", body) {
+        if (delivery != Delivery.Instant && problem.isNotBlank()) {
+            Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("Each kind (In library, Needs you, Waiting, Gave up, Started downloading) can be turned on or off " +
+            "on its own in Android's settings.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !testing, onClick = {
+                testing = true; result = null
+                scope.launch {
+                    result = try {
+                        val r = api.testNotification()
+                        when {
+                            r.devices == 0 -> "Crate has no phone to push to yet. " +
+                                if (delivery == Delivery.Checking) "Updates arrive within 15 minutes instead." else ""
+                            r.delivered == 0 -> "Crate couldn't reach the ntfy server for this phone."
+                            else -> "Sent. It should arrive in a few seconds."
+                        }
+                    } catch (e: Exception) { e.message }
+                    testing = false
+                }
+            }) { Text(if (testing) "Sending…" else "Send a test") }
+            OutlinedButton(onClick = {
+                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            }) { Text("Settings") }
+        }
+        result?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 

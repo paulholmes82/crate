@@ -110,6 +110,15 @@ data class LibraryStatus(
 )
 
 @Serializable
+data class NewDevice(val endpoint: String, val p256dh: String? = null, val auth: String? = null, val name: String? = null)
+
+@Serializable
+data class DeviceResult(val id: Int = 0, val devices: Int = 0)
+
+@Serializable
+data class TestResult(val devices: Int = 0, val delivered: Int = 0)
+
+@Serializable
 data class NewRequest(
     @SerialName("release_group_mbid") val releaseGroupMbid: String? = null,
     val artist: String = "",
@@ -168,6 +177,33 @@ class Prefs(context: Context) {
     var accessSecret: String
         get() = str("access_secret")
         set(v) = put("access_secret", stripHeaderName(v))
+
+    // ---- notifications (see push/)
+    /** This phone's UnifiedPush endpoint and Web Push keys, from the ntfy app. Blank: none. */
+    var pushEndpoint: String
+        get() = str("push_endpoint")
+        set(v) = put("push_endpoint", v)
+    var pushP256dh: String
+        get() = str("push_p256dh")
+        set(v) = put("push_p256dh", v)
+    var pushAuth: String
+        get() = str("push_auth")
+        set(v) = put("push_auth", v)
+    /** The endpoint the server last accepted (re-sent when it differs, or on every launch to be safe). */
+    var pushSentTo: String
+        get() = str("push_sent")
+        set(v) = put("push_sent", v)
+    /** Why instant notifications aren't working, if they aren't. */
+    var pushProblem: String
+        get() = str("push_problem")
+        set(v) = put("push_problem", v)
+    /** The fallback check's last view of each request's status, as "id=status,id=status". */
+    var seenStatuses: Map<Int, String>
+        get() = str("seen_statuses").split(',').mapNotNull {
+            val (k, v) = it.split('=', limit = 2).takeIf { p -> p.size == 2 } ?: return@mapNotNull null
+            k.toIntOrNull()?.let { id -> id to v }
+        }.toMap()
+        set(v) = put("seen_statuses", v.entries.joinToString(",") { "${it.key}=${it.value}" })
 
     val configured get() = serverUrl.isNotBlank() || remoteUrl.isNotBlank()
     val hasRemote get() = remoteUrl.isNotBlank()
@@ -296,6 +332,9 @@ class Api(private val prefs: Prefs) {
     suspend fun createByMbid(mbid: String): Job = post("requests", json.encodeToString(NewRequest(mbid)))
     suspend fun retry(id: Int): Job = post("requests/$id/retry")
     suspend fun pick(id: Int, candidate: Int): Job = post("requests/$id/candidates/$candidate/pick")
+    suspend fun registerDevice(d: NewDevice): DeviceResult = post("devices", json.encodeToString(d))
+    suspend fun unregisterDevice(endpoint: String) { call("DELETE", "devices", mapOf("endpoint" to endpoint)) }
+    suspend fun testNotification(): TestResult = post("notifications/test")
     suspend fun libraryStatus(): LibraryStatus = get("library/status")
     suspend fun rescanLibrary(): LibraryStatus = post("library/scan")
     suspend fun cancel(id: Int): Job =

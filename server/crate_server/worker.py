@@ -99,8 +99,12 @@ class Worker:
         job = self.db.job(job_id)
         self.db.update_job(job_id, status=D.NEEDS_ATTENTION, reason=reason)
         self.db.log(job_id, f"needs attention: {reason}")
+        # The app's "Use best source" action picks this one.
+        pending = self.db.candidates(job_id, job["round"], status="pending")
+        best = max(pending, key=lambda c: c["score"])["id"] if pending else None
         await self.notifier.send(f"Needs a hand: {job['artist']} – {job['album']}", reason,
-                                 tags=["warning"], click=self._link(job_id))
+                                 tags=["warning"], click=self._link(job_id),
+                                 kind="needs_attention", job=self.db.job(job_id), extra={"candidate": best})
 
     async def retry_later(self, job_id: int, reason: str) -> None:
         job = self.db.job(job_id)
@@ -114,11 +118,13 @@ class Worker:
             if r == 0:
                 await self.notifier.send(f"Still looking: {name}",
                                          f"{reason}. I'll keep searching over the next few days.",
-                                         tags=["hourglass"], click=self._link(job_id), priority=2)
+                                         tags=["hourglass"], click=self._link(job_id), priority=2,
+                                         kind="retrying", job=self.db.job(job_id))
         else:
             self.db.update_job(job_id, status=D.FAILED, reason=reason)
             self.db.log(job_id, f"gave up: {reason}")
-            await self.notifier.send(f"Couldn't get {name}", reason, tags=["x"], click=self._link(job_id))
+            await self.notifier.send(f"Couldn't get {name}", reason, tags=["x"], click=self._link(job_id),
+                                     kind="failed", job=self.db.job(job_id))
 
     # ------------------------------------------------------------------ resolve + search
     async def start_round(self, job_id: int) -> None:
@@ -152,7 +158,8 @@ class Worker:
                 self.db.log(job_id, f"not released until {day}; will start looking then")
                 await self.notifier.send(f"Noted: {job['artist']} – {job['album']}",
                                          f"It's out on {day}. I'll start looking for it then.",
-                                         tags=["calendar"], click=self._link(job_id), priority=2)
+                                         tags=["calendar"], click=self._link(job_id), priority=2,
+                                         kind="not_released", job=self.db.job(job_id))
             return
 
         self.db.update_job(job_id, status=D.SEARCHING, reason=None)
@@ -178,6 +185,10 @@ class Worker:
             return await self._attention(
                 job_id, f"Best match scored only {best['score']:.2f}. Pick a source in the app, or retry later.")
         self.db.update_job(job_id, status=D.DOWNLOADING)
+        if job["status"] != D.DOWNLOADING and not has_progress:  # the first time only, not on every new round
+            await self.notifier.send(f"Downloading: {job['artist']} – {job['album']}",
+                                     f"From {best['username']} ({best['fmt']}).", click=self._link(job_id),
+                                     kind="downloading", job=self.db.job(job_id))
         await self.next_source(job_id)
 
     # ------------------------------------------------------------------ choosing sources
@@ -377,7 +388,8 @@ class Worker:
         self.db.log(job_id, f"complete: {len(release.tracks)} tracks filed in {dest}")
         await self.notifier.send(f"Got it: {artist} – {album}",
                                  f"{len(release.tracks)} tracks checked, tagged and in your library.",
-                                 tags=["white_check_mark"], click=self._link(job_id), priority=2)
+                                 tags=["white_check_mark"], click=self._link(job_id), priority=2,
+                                 kind="imported", job=self.db.job(job_id))
 
     def _carry_cover_and_tidy(self, sources: set[Path], dest: Path) -> None:
         """Bring cover art along, then remove download folders that are now empty

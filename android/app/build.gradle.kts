@@ -99,6 +99,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.palette:palette-ktx:1.0.0")
+    // Instant notifications through the ntfy app (UnifiedPush). 3.0.x is the line built with Kotlin 2.0.
+    implementation("org.unifiedpush.android:connector:3.0.10")
+    // The every-15-minutes check when UnifiedPush isn't available
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     // Must match the SDK the tests run on (NavigationTest: @Config(sdk = [35]))
@@ -106,5 +110,6 @@ dependencies {
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("androidx.work:work-testing:2.9.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

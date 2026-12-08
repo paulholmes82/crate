@@ -36,6 +36,12 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
   opens the request.
 - **Request detail:** what's happening and why, with **Search again**, **Cancel request**, and the sources found with
   **Use this**.
+- **Notifications:** instant, through the **ntfy app** (UnifiedPush), with no Google services. Each kind has its
+  own channel, so you can mute any of them: **In library**, **Needs you** (with **Use best source**), **Waiting**
+  (not out yet, still looking), **Gave up**, and a quiet **Started downloading**. Tapping one opens the request.
+  Without the ntfy app, the app checks every 15 minutes instead. Settings → Notifications shows which, with **Send
+  a test**. Once a phone is registered, Crate stops posting plain-text messages to the ntfy topic, so nothing
+  arrives twice. If no phone takes an event, it still goes to the topic.
 - **Share to Crate:** share text from another app (a review, a post) to start a search.
 - **Links:** `crate://get?artist=…&album=…` (or `?mbid=<release group>`) requests an album, and `crate://request/<id>`
   opens one. Crate's ntfy notifications use these.
@@ -147,6 +153,9 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | POST | `/requests/{id}/retry` | Search again now |
 | POST | `/requests/{id}/candidates/{cid}/pick` | Use this source |
 | DELETE | `/requests/{id}` | Cancel |
+| POST | `/devices` | Register a phone for push: `{endpoint, p256dh, auth, name}` (the app does this) |
+| DELETE | `/devices?endpoint=…` | Unregister it |
+| POST | `/notifications/test` | Push a test notification to every registered phone |
 | GET | `/library/status` | Album count, last scan, progress while scanning |
 | POST | `/library/scan` | Rescan now (in the background; only changed folders are re-read) |
 

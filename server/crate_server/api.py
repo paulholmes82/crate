@@ -18,12 +18,19 @@ from .access import AccessVerifier, token_from, via_tunnel
 from .config import Settings
 from .library import Library, key as name_key
 from .musicbrainz import MusicBrainz
-from .notify import Notifier
+from .notify import Devices, Notifier
 from .slskd import Slskd
 from .verify import Verifier
 from .worker import Worker
 
 log = logging.getLogger(__name__)
+
+
+class NewDevice(BaseModel):
+    endpoint: str
+    p256dh: str | None = None  # Web Push keys from the app's UnifiedPush registration
+    auth: str | None = None
+    name: str | None = None
 
 
 class NewRequest(BaseModel):
@@ -82,6 +89,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
                             MusicBrainz(s.musicbrainz_url, s.contact),
                             Notifier(s.ntfy_url, s.ntfy_topic, s.ntfy_token),
                             Verifier(s.duration_tolerance_s, s.acoustid_key))
+        if getattr(worker.notifier, "devices", False) is None:
+            worker.notifier.devices = Devices(worker.db)
         if worker.library is None:
             worker.library = Library(worker.db, s.import_dir, s.library_scan_hours)
         app.state.worker = worker
@@ -151,6 +160,36 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         except httpx.HTTPError:
             raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
         return annotate(results, w.library, w.db.jobs(limit=100000))
+
+    def devices(w: Worker) -> Devices:
+        d = getattr(w.notifier, "devices", None)
+        if d is None:
+            raise HTTPException(503, "notifications aren't set up on this server")
+        return d
+
+    @app.post("/devices", dependencies=[Depends(auth)])
+    def add_device(dev: NewDevice, w: Worker = Depends(W)):
+        """A phone's UnifiedPush endpoint. Status changes go to it from now on (instead of the ntfy topic)."""
+        if not dev.endpoint.startswith(("https://", "http://")):
+            raise HTTPException(422, "endpoint must be an http(s) URL")
+        if bool(dev.p256dh) != bool(dev.auth):
+            raise HTTPException(422, "send both p256dh and auth, or neither")
+        d = devices(w).add(dev.endpoint, dev.p256dh, dev.auth, dev.name)
+        return {"id": d["id"], "devices": len(devices(w).all())}
+
+    @app.delete("/devices", dependencies=[Depends(auth)])
+    def remove_device(endpoint: str, w: Worker = Depends(W)):
+        return {"removed": devices(w).remove(endpoint), "devices": len(devices(w).all())}
+
+    @app.post("/notifications/test", dependencies=[Depends(auth)])
+    async def test_notification(w: Worker = Depends(W)):
+        """Sends a test notification to every registered phone."""
+        n = len(devices(w).all())
+        if not n:
+            return {"devices": 0, "delivered": 0}
+        delivered = await w.notifier.push({"v": 1, "kind": "test", "title": "Crate notifications work",
+                                           "body": "You'll hear from Crate here when something changes."})
+        return {"devices": n, "delivered": delivered}
 
     @app.get("/library/status", dependencies=[Depends(auth)])
     def library_status(w: Worker = Depends(W)):

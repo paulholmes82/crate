@@ -8,7 +8,7 @@ Releases page → Settings → Check for update).
 | **0.2** | Look and feel: Material 3 redesign, search filters, Settings behind the ⋮ menu | Nothing | **Done** |
 | **0.3** | Away from home through Cloudflare | Three steps in the Cloudflare dashboard | **Done**, live at crate.paulholmes.xyz |
 | **0.4** | Your library: "In library" / "Requested" flags in search | Nothing | **Done** (app 0.4.0) |
-| **0.5** | Proper notifications | Nothing: uses the ntfy app already on the phone | |
+| **0.5** | Proper notifications | Nothing: uses the ntfy app already on the phone | **Done** (app 0.5.0) |
 | **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | |
 
 ## 0.2: Look and feel (done)
@@ -62,7 +62,10 @@ The same pattern as Reads.
 - **Risk:** the first scan of a large library on the exFAT LaCie drive could take a while. It runs in the background
   and the app shows progress.
 
-## 0.5: Notifications
+## 0.5: Notifications (done)
+
+As planned, except: "Not out yet" and "Still looking" share a **Waiting** channel, "Started downloading" is a
+quiet (minimum-importance) channel rather than off, and Settings has **Send a test**.
 
 - **Delivery:** UnifiedPush with the ntfy app as distributor: instant, no Google services, no battery cost.
   - The app registers and gets an endpoint (an ntfy.sh topic URL), which it sends to the server.
@@ -89,6 +92,14 @@ The same pattern as Reads.
 - **App:** a third tab, **Picks**: each week's list with covers, blurb and score, In library flags (from 0.4) and a
   Get button. The ntfy newsletter push opens it.
 - Optionally the AOTY aggregation (`aoty-aggregation-prompt.txt`) can feed Picks the same way.
+
+## Backlog
+
+- **Album details from search** (asked for 8 Dec 2026): tap a search result to see its track listing and other useful
+  details before getting it: tracks with lengths, release date, label, editions (CD, deluxe, remaster), type
+  (album/EP/single, live, compilation), and whether it's in the library or requested. Server: `GET /albums/{mbid}`
+  from MusicBrainz (release group, then its main release's tracklist), cached. App: a detail screen like a
+  request's, with **Get** at the bottom.
 
 ## Later ideas
 

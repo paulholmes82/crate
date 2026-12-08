@@ -102,6 +102,7 @@ class FakeNotifier:
 
     async def send(self, title, message, **kw):
         self.sent.append(title)
+        self.kinds = getattr(self, "kinds", []) + [kw.get("kind")]
 
 
 def make(tmp_path, peers):
@@ -170,7 +171,7 @@ def test_schedules_retry_when_everything_fails(tmp_path):
     assert job["status"] == D.WAITING_RETRY
     assert job["round"] == 1
     assert job["next_attempt_at"] > clock.t
-    assert w.notifier.sent and w.notifier.sent[0].startswith("Still looking")
+    assert [t for t in w.notifier.sent if not t.startswith("Downloading")][0].startswith("Still looking")
 
     # A new peer shows up before the next round; it should be tried before the two that failed
     slskd.peers["e"] = "ok"
