@@ -86,8 +86,10 @@ class ApiRoutingTest {
         remote.enqueue(MockResponse().setResponseCode(302)
             .setHeader("Location", "https://team.cloudflareaccess.com/cdn-cgi/access/login/crate"))
         remote.enqueue(MockResponse().setBody("<html>Sign in</html>").setHeader("Content-Type", "text/html"))
+        remote.enqueue(MockResponse().setResponseCode(403).setBody("<html>Error ・ Cloudflare Access</html>")
+            .setHeader("Content-Type", "text/html;charset=UTF-8"))
         val api = Api(prefs)
-        repeat(2) {
+        repeat(3) {
             val e = runCatching { api.requests() }.exceptionOrNull()
             assertTrue(e?.message, e is ApiException && "Cloudflare didn't accept the service token" in e.message!!)
         }

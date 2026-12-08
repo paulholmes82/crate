@@ -162,9 +162,12 @@ internal fun stripHeaderName(raw: String) =
     raw.trim().replace(Regex("^CF-Access-Client-(Id|Secret)\\s*:\\s*", RegexOption.IGNORE_CASE), "").trim()
 
 private class Answer(val code: Int, val body: String, val location: String, val contentType: String) {
-    /** Cloudflare Access answers a refused service token with (a redirect to) its login page. */
+    /**
+     * Cloudflare Access answers a refused service token with a redirect to its login page, the login page
+     * itself, or (when the only policy is Service Auth) an HTML 403. Crate's own answers are JSON.
+     */
     val isAccessLogin get() = (code in 300..399 && "cloudflareaccess.com" in location) ||
-        (code in 200..299 && contentType.startsWith("text/html"))
+        ((code in 200..299 || code == 403) && contentType.startsWith("text/html"))
 }
 
 /** Which address the app is talking to. */
