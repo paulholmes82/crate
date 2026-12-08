@@ -17,4 +17,4 @@ android/local.properties
 .idea/
 *.iml
 # the server's database on the Mac (docker-compose mounts ./crate/data)
-data/
+/data/
