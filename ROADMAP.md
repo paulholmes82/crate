@@ -6,7 +6,7 @@ Releases page → Settings → Check for update).
 | Release | What | Needs from Paul | Status |
 |---|---|---|---|
 | **0.2** | Look and feel: Material 3 redesign, search filters, Settings behind the ⋮ menu | Nothing | **Done** |
-| **0.3** | Away from home through Cloudflare | Three steps in the Cloudflare dashboard | **Done** (app and server); waiting on the dashboard steps |
+| **0.3** | Away from home through Cloudflare | Three steps in the Cloudflare dashboard | **Done**, live at crate.paulholmes.xyz |
 | **0.4** | Your library: "In library" / "Requested" flags in search | Nothing | Next |
 | **0.5** | Proper notifications | Nothing: uses the ntfy app already on the phone | |
 | **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | |
