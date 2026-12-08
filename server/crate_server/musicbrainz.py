@@ -26,22 +26,50 @@ class MusicBrainz:
             "User-Agent": f"crate-server/0.1 ( {contact} )", "Accept": "application/json"})
         self._lock = asyncio.Lock()
         self._last = 0.0
+        self._waiting = 0          # requests for the app (searches, album pages) waiting their turn
+        self._last_app = -1e9      # when the app last asked for something
 
-    async def _get(self, path: str, params: dict) -> dict:
-        async with self._lock:  # MusicBrainz allows ~1 request/second
-            wait = 1.1 - (time.monotonic() - self._last)
-            if wait > 0:
-                await asyncio.sleep(wait)
-            for attempt in range(5):
-                r = await self.http.get(self.base + path, params={**params, "fmt": "json"})
-                self._last = time.monotonic()
-                if r.status_code in (429, 502, 503):  # busy or rate limited: back off and retry
-                    await asyncio.sleep(min(2 ** (attempt + 1), 10))
-                    continue
-                r.raise_for_status()
-                return r.json()
+    BACKGROUND_GAP_S = 5.0  # background work waits this long after the app's last request
+
+    async def _get(self, path: str, params: dict, *, background: bool = False) -> dict:
+        """One request at a time, about one a second (MusicBrainz's limit). Background work (the weekly artist
+        check) always lets the app's requests go first, and gives up sooner when MusicBrainz is busy."""
+        tries = 2 if background else 5
+        r = None
+        for attempt in range(tries):
+            if not background:
+                self._waiting += 1
+            try:
+                while True:
+                    if background:
+                        while self._waiting or time.monotonic() - self._last_app < self.BACKGROUND_GAP_S:
+                            await asyncio.sleep(0.5)
+                    await self._lock.acquire()
+                    if background and self._waiting:  # the app arrived while this waited: it goes first
+                        self._lock.release()
+                        await asyncio.sleep(0)
+                        continue
+                    break
+                try:
+                    wait = 1.1 - (time.monotonic() - self._last)
+                    if wait > 0:
+                        await asyncio.sleep(wait)
+                    r = await self.http.get(self.base + path, params={**params, "fmt": "json"})
+                    self._last = time.monotonic()
+                finally:
+                    self._lock.release()
+            finally:
+                if not background:
+                    self._waiting -= 1
+                    self._last_app = time.monotonic()
+            if r.status_code in (429, 502, 503):  # busy or rate limited: back off, without holding the queue
+                if attempt < tries - 1:
+                    await asyncio.sleep(min(2 ** (attempt + 1), 10) * (3 if background else 1))
+                continue
             r.raise_for_status()
-            return {}
+            return r.json()
+        r.raise_for_status()
+        return {}
 
     async def find_release_group(self, artist: str, album: str) -> dict | None:
         q = f'releasegroup:"{album}" AND artist:"{artist}"'
@@ -150,7 +178,7 @@ class MusicBrainz:
 
     async def artist_of_release_group(self, rg_id: str) -> dict | None:
         """The (single) credited artist of a release group: {"id", "name"}, or None for collaborations."""
-        rg = await self._get(f"/release-group/{rg_id}", {"inc": "artist-credits"})
+        rg = await self._get(f"/release-group/{rg_id}", {"inc": "artist-credits"}, background=True)
         credits = rg.get("artist-credit", [])
         if len(credits) != 1:
             return None
@@ -159,7 +187,8 @@ class MusicBrainz:
 
     async def find_artist(self, name: str) -> dict | None:
         """An artist by exact name. None when no one, or several artists, have that name (can't tell which)."""
-        data = await self._get("/artist", {"query": f'artist:"{_lucene_escape(name)}"', "limit": 10})
+        data = await self._get("/artist", {"query": f'artist:"{_lucene_escape(name)}"', "limit": 10},
+                               background=True)
         exact = [a for a in data.get("artists", []) if norm(a.get("name", "")) == norm(name)
                  or any(norm(x.get("name", "")) == norm(name) for x in a.get("aliases", []) or [])]
         strong = [a for a in exact if int(a.get("score", 0)) >= 90]
@@ -170,7 +199,7 @@ class MusicBrainz:
     async def new_release_groups(self, artist_id: str, date_from: str, date_to: str) -> list[dict]:
         """An artist's release groups first released between two dates (YYYY-MM-DD), studio releases only."""
         q = f"arid:{artist_id} AND firstreleasedate:[{date_from} TO {date_to}]"
-        data = await self._get("/release-group", {"query": q, "limit": 50})
+        data = await self._get("/release-group", {"query": q, "limit": 50}, background=True)
         out = []
         for rg in data.get("release-groups", []):
             if rg.get("secondary-types"):

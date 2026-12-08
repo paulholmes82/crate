@@ -37,7 +37,7 @@ def _day(t: float) -> str:
 
 class Watcher:
     def __init__(self, db, mb, library, picks, jobs_db, notifier, *, every_days: float = 7, types: str = "album,ep",
-                 back_days: int = 42, ahead_days: int = 183, pause_s: float = 1.0, clock=time.time):
+                 back_days: int = 42, ahead_days: int = 183, pause_s: float = 2.0, clock=time.time):
         self.c = db.c
         self.c.executescript(SCHEMA)
         self.mb, self.library, self.picks, self.jobs_db, self.notifier = mb, library, picks, jobs_db, notifier
@@ -159,8 +159,10 @@ class Watcher:
                                       "blurb": f"New from {name}: you have {count} of their "
                                                f"{'albums' if count != 1 else 'album'}."})
                         self.progress["found"] = len(found)
-            except Exception as e:  # MusicBrainz hiccup on one artist: carry on with the rest
+            except Exception as e:  # MusicBrainz hiccup on one artist: carry on with the rest, after a breather
                 log.warning("new-release check for %s failed: %s", name, e)
+                if self.pause_s:
+                    await asyncio.sleep(30)
             self.progress["checked"] += 1
             if self.pause_s:
                 await asyncio.sleep(self.pause_s)  # leave MusicBrainz room for searches from the app
