@@ -1,7 +1,8 @@
 """Picks: the weekly newsletter's recommendations, for the app's Picks tab.
 
-The newsletter run posts each week's picks (POST /picks). Picks it couldn't match to a MusicBrainz release group
-are matched here in the background, so the app can show covers and request them by ID.
+The newsletter run posts each week's picks (POST /picks), and Crate's own new-release check adds a "From your artists"
+issue. An issue is a date plus a name. Picks it couldn't match to a MusicBrainz release group are matched here in the
+background, so the app can show covers and request them by ID. A pick you hide stays hidden, and isn't suggested again.
 """
 
 from __future__ import annotations
@@ -24,9 +25,13 @@ CREATE TABLE IF NOT EXISTS picks(
   rg_mbid TEXT, mbid_tried INTEGER NOT NULL DEFAULT 0,
   blurb TEXT, score TEXT, outlet TEXT, review_url TEXT, release_date TEXT, type TEXT,
   created_at REAL NOT NULL,
-  UNIQUE(week, artist, album));
+  alt_id TEXT, alt_cover TEXT, checked_at REAL,  -- alt_id: deezer:/itunes:/discogs: when MusicBrainz lacks it
+  hidden INTEGER NOT NULL DEFAULT 0,             -- "Not interested"
+  UNIQUE(week, title, artist, album));
 CREATE INDEX IF NOT EXISTS ix_picks_week ON picks(week);
 """
+COLUMNS = ("id, week, title, position, artist, album, rg_mbid, mbid_tried, blurb, score, outlet, review_url, "
+           "release_date, type, created_at, alt_id, alt_cover, checked_at, hidden")
 
 RECHECK_EVERY_DAYS = 3
 RECHECK_FOR_DAYS = 60  # stop re-checking picks older than this
@@ -37,13 +42,33 @@ class Picks:
     def __init__(self, db, clock=time.time):
         self.c = db.c
         self.c.executescript(SCHEMA)
-        have = {r[1] for r in self.c.execute("PRAGMA table_info(picks)")}
-        for col, kind in {"alt_id": "TEXT", "alt_cover": "TEXT", "checked_at": "REAL"}.items():
-            if col not in have:  # alt_id: deezer:/itunes:/discogs: when MusicBrainz lacks it
-                self.c.execute(f"ALTER TABLE picks ADD COLUMN {col} {kind}")
+        self._migrate()
         self.clock = clock
         self._wake = asyncio.Event()
         self._lock = asyncio.Lock()
+
+    def _migrate(self) -> None:
+        """Older databases: add columns, and key issues by date *and* name (two newsletters can share a date)."""
+        have = {r[1] for r in self.c.execute("PRAGMA table_info(picks)")}
+        for col, kind in {"alt_id": "TEXT", "alt_cover": "TEXT", "checked_at": "REAL",
+                          "hidden": "INTEGER NOT NULL DEFAULT 0"}.items():
+            if col not in have:
+                self.c.execute(f"ALTER TABLE picks ADD COLUMN {col} {kind}")
+        sql = self.c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='picks'").fetchone()[0]
+        if "UNIQUE(week, title, artist, album)" not in sql:
+            self.c.execute("BEGIN")
+            try:
+                self.c.execute("ALTER TABLE picks RENAME TO picks_old")
+                self.c.execute("DROP INDEX IF EXISTS ix_picks_week")
+                # (executescript would commit part-way, so the table statement runs on its own)
+                self.c.execute(SCHEMA.split(";")[0].replace("CREATE TABLE IF NOT EXISTS", "CREATE TABLE"))
+                self.c.execute(f"INSERT INTO picks({COLUMNS}) SELECT {COLUMNS} FROM picks_old")
+                self.c.execute("DROP TABLE picks_old")
+                self.c.execute("CREATE INDEX IF NOT EXISTS ix_picks_week ON picks(week)")
+                self.c.execute("COMMIT")
+            except Exception:
+                self.c.execute("ROLLBACK")
+                raise
 
     def nudge(self) -> None:
         """New picks arrived: match them now rather than at the next round."""
@@ -61,7 +86,7 @@ class Picks:
                 await asyncio.wait_for(self._wake.wait(), every)
 
     def add_week(self, week: str, picks: list[dict], title: str = "Music Picks") -> int:
-        """Stores a week's picks. Sending the same week again updates it (a re-run replaces the list)."""
+        """Stores an issue's picks. Sending the same issue (date and name) again replaces its list."""
         self.c.execute("BEGIN")
         try:
             keep = []
@@ -69,7 +94,7 @@ class Picks:
                 self.c.execute(
                     "INSERT INTO picks(week, title, position, artist, album, rg_mbid, blurb, score, outlet, review_url, "
                     "release_date, type, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                    "ON CONFLICT(week, artist, album) DO UPDATE SET title=excluded.title, position=excluded.position, "
+                    "ON CONFLICT(week, title, artist, album) DO UPDATE SET position=excluded.position, "
                     "rg_mbid=COALESCE(excluded.rg_mbid, picks.rg_mbid), blurb=excluded.blurb, score=excluded.score, "
                     "outlet=excluded.outlet, review_url=excluded.review_url, "
                     "release_date=COALESCE(excluded.release_date, picks.release_date), type=excluded.type",
@@ -77,7 +102,8 @@ class Picks:
                      p.get("outlet"), p.get("review_url"), p.get("release_date"), p.get("type"), self.clock()))
                 keep.append((p["artist"], p["album"]))
             # Picks dropped from a re-sent week go
-            rows = self.c.execute("SELECT id, artist, album FROM picks WHERE week=?", (week,)).fetchall()
+            rows = self.c.execute("SELECT id, artist, album FROM picks WHERE week=? AND title=?",
+                                  (week, title)).fetchall()
             for r in rows:
                 if (r["artist"], r["album"]) not in keep:
                     self.c.execute("DELETE FROM picks WHERE id=?", (r["id"],))
@@ -87,16 +113,48 @@ class Picks:
             raise
         return len(picks)
 
-    def weeks(self) -> list[str]:
-        return [r[0] for r in self.c.execute("SELECT DISTINCT week FROM picks ORDER BY week DESC")]
+    def append(self, week: str, picks: list[dict], title: str) -> int:
+        """Adds picks to the end of an issue, keeping what's there (a second check on the same day)."""
+        start = self.c.execute("SELECT COALESCE(MAX(position) + 1, 0) FROM picks WHERE week=? AND title=?",
+                               (week, title)).fetchone()[0]
+        n = 0
+        for i, p in enumerate(picks):
+            n += self.c.execute(
+                "INSERT INTO picks(week, title, position, artist, album, rg_mbid, mbid_tried, blurb, release_date, "
+                "type, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(week, title, artist, album) DO NOTHING",
+                (week, title, start + i, p["artist"], p["album"], p.get("mbid") or None, int(bool(p.get("mbid"))),
+                 p.get("blurb"), p.get("release_date"), p.get("type"), self.clock())).rowcount
+        return n
 
     def issues(self) -> list[dict]:
-        """Each week with its newsletter's name, newest first."""
-        return [{"week": r[0], "title": r[1]} for r in self.c.execute(
-            "SELECT week, MIN(title) FROM picks GROUP BY week ORDER BY week DESC")]
+        """Every issue (date and name) with how many picks it shows, newest first."""
+        return [{"week": r[0], "title": r[1], "count": r[2]} for r in self.c.execute(
+            "SELECT week, title, SUM(hidden=0) FROM picks GROUP BY week, title ORDER BY week DESC, MIN(created_at) DESC")]
 
-    def week(self, week: str) -> list[dict]:
-        return [dict(r) for r in self.c.execute("SELECT * FROM picks WHERE week=? ORDER BY position", (week,))]
+    def issue(self, week: str, title: str) -> list[dict]:
+        """An issue's picks in order, without the hidden ones."""
+        return [dict(r) for r in self.c.execute(
+            "SELECT * FROM picks WHERE week=? AND title=? AND hidden=0 ORDER BY position", (week, title))]
+
+    def pick(self, pick_id: int) -> dict | None:
+        r = self.c.execute("SELECT * FROM picks WHERE id=?", (pick_id,)).fetchone()
+        return dict(r) if r else None
+
+    def hide(self, pick_id: int, hidden: bool = True) -> bool:
+        return self.c.execute("UPDATE picks SET hidden=? WHERE id=?", (int(hidden), pick_id)).rowcount > 0
+
+    def seen(self) -> tuple[set[str], set[str]]:
+        """Everything already suggested: (MusicBrainz IDs, artist+album names). Hidden ones count too, so a
+        pick you said no to is never suggested again."""
+        from .library import key
+        ids, names = set(), set()
+        for r in self.c.execute("SELECT rg_mbid, artist, album FROM picks"):
+            if r[0]:
+                ids.add(r[0])
+            k = key(r[1], r[2])
+            if k:
+                names.add(k)
+        return ids, names
 
     async def match_missing(self, mb, catalogs=None) -> int:
         """Finds MusicBrainz release groups for picks sent without one. A pick MusicBrainz doesn't have is looked

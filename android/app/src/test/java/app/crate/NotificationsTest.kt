@@ -84,6 +84,18 @@ class NotificationsTest {
     }
 
     @Test
+    fun newPicksOpenTheirIssue_andOnlyCrateLinksAreFollowed() {
+        pushFromServer("""{"kind":"new_picks","title":"New from your artists: 2 albums","body":"Hammock – Undercurrents",
+            "url":"crate://picks?week=2026-12-08&title=From%20your%20artists"}""")
+        val n = shadowOf(nm).activeNotifications.single().notification
+        assertEquals("new_picks", n.channelId)
+        assertEquals("crate://picks?week=2026-12-08&title=From%20your%20artists",
+            shadowOf(n.contentIntent).savedIntent.dataString)
+        assertEquals("crate://requests", Notify.link(null, "https://example.com/phish"))
+        assertEquals("crate://request/4", Notify.link(4, null))
+    }
+
+    @Test
     fun needsYouHasOpenAndUseBestSource_whichPicksIt() {
         pushFromServer("""{"kind":"needs_attention","title":"Needs a hand: A – B","body":"Best match scored only 0.6.",
             "id":3,"candidate":41}""")
@@ -104,7 +116,7 @@ class NotificationsTest {
     fun everyKindHasAChannel_andChannelsAreCreated() {
         Notify.ensureChannels(app)
         val ids = nm.notificationChannels.map { it.id }.toSet()
-        assertEquals(setOf("in_library", "needs_you", "waiting", "gave_up", "downloading", "other"), ids)
+        assertEquals(setOf("in_library", "needs_you", "waiting", "gave_up", "downloading", "new_picks", "other"), ids)
         assertEquals(NotificationManager.IMPORTANCE_MIN, nm.getNotificationChannel("downloading").importance)
     }
 

@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import app.crate.BuildConfig
 import app.crate.data.Api
 import app.crate.data.LibraryStatus
+import app.crate.data.WatchStatus
 import app.crate.data.Prefs
 import app.crate.data.Route
 import kotlinx.coroutines.delay
@@ -127,6 +128,8 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
 
         LibraryCard(api)
 
+        NewReleasesCard(api)
+
         SettingsCard("App", "Crate ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
@@ -170,7 +173,7 @@ private fun NotificationsCard(api: Api) {
         if (delivery != Delivery.Instant && problem.isNotBlank()) {
             Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text("Each kind (In library, Needs you, Waiting, Gave up, Started downloading) can be turned on or off " +
+        Text("Each kind (In library, Needs you, Waiting, Gave up, Started downloading, New picks) can be turned on or off " +
             "on its own in Android's settings.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -231,6 +234,43 @@ private fun LibraryCard(api: Api) {
             }
         }) { Text("Rescan now") }
     }
+}
+
+/** "Checked 2 days ago: 3 new", with Check now. Polls while a check runs. */
+@Composable
+private fun NewReleasesCard(api: Api) {
+    var st by remember { mutableStateOf<WatchStatus?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var tick by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(tick) {
+        while (true) {
+            try { st = api.watchStatus(); error = null } catch (e: Exception) { error = e.message }
+            if (st?.running != true) break
+            delay(3000)
+        }
+    }
+    val s = st
+    SettingsCard("New releases", newReleasesLine(s, error)) {
+        Text("Once a week Crate looks up every artist in your library on MusicBrainz. Albums and EPs out in the " +
+            "last six weeks or due in the next six months go into Picks as From your artists.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        s?.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+        OutlinedButton(enabled = s != null && s.enabled && !s.running, onClick = {
+            scope.launch {
+                try { st = api.checkNewReleases(); tick++ } catch (e: Exception) { error = e.message }
+            }
+        }) { Text("Check now") }
+    }
+}
+
+internal fun newReleasesLine(s: WatchStatus?, error: String? = null): String = when {
+    s == null -> error ?: "Checking…"
+    !s.enabled -> "Off on the server (CRATE_WATCH_ENABLED)"
+    s.running && s.artists > 0 -> "Checking: ${s.checked} of ${s.artists} artists, ${s.found} new so far"
+    s.running -> "Checking…"
+    s.lastRunAt == null -> "Not checked yet"
+    else -> "Checked ${ago(s.lastRunAt)}: " + if (s.lastFound == 0) "nothing new" else "${s.lastFound} new"
 }
 
 @Composable

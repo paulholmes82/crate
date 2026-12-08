@@ -148,6 +148,38 @@ class MusicBrainz:
                                    date=r.get("date", ""), country=r.get("country", "") or "", tracks=tracks))
         return out
 
+    async def artist_of_release_group(self, rg_id: str) -> dict | None:
+        """The (single) credited artist of a release group: {"id", "name"}, or None for collaborations."""
+        rg = await self._get(f"/release-group/{rg_id}", {"inc": "artist-credits"})
+        credits = rg.get("artist-credit", [])
+        if len(credits) != 1:
+            return None
+        a = credits[0].get("artist") or {}
+        return {"id": a["id"], "name": a.get("name", "")} if a.get("id") else None
+
+    async def find_artist(self, name: str) -> dict | None:
+        """An artist by exact name. None when no one, or several artists, have that name (can't tell which)."""
+        data = await self._get("/artist", {"query": f'artist:"{_lucene_escape(name)}"', "limit": 10})
+        exact = [a for a in data.get("artists", []) if norm(a.get("name", "")) == norm(name)
+                 or any(norm(x.get("name", "")) == norm(name) for x in a.get("aliases", []) or [])]
+        strong = [a for a in exact if int(a.get("score", 0)) >= 90]
+        if len(strong) == 1:
+            return {"id": strong[0]["id"], "name": strong[0].get("name", name)}
+        return None
+
+    async def new_release_groups(self, artist_id: str, date_from: str, date_to: str) -> list[dict]:
+        """An artist's release groups first released between two dates (YYYY-MM-DD), studio releases only."""
+        q = f"arid:{artist_id} AND firstreleasedate:[{date_from} TO {date_to}]"
+        data = await self._get("/release-group", {"query": q, "limit": 50})
+        out = []
+        for rg in data.get("release-groups", []):
+            if rg.get("secondary-types"):
+                continue  # live, compilation, remix, soundtrack...
+            credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
+            out.append({"id": rg["id"], "title": rg["title"], "artist": credit, "type": rg.get("primary-type"),
+                        "date": rg.get("first-release-date") or None})
+        return out
+
     async def close(self) -> None:
         await self.http.aclose()
 

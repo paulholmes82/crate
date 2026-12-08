@@ -13,9 +13,12 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.crate.data.Api
 import app.crate.data.Pick
+import app.crate.data.PicksBadge
 import app.crate.data.Prefs
 import app.crate.ui.CrateTheme
+import app.crate.ui.FROM_YOUR_ARTISTS
 import app.crate.ui.PicksScreen
+import app.crate.ui.issueHeader
 import app.crate.ui.weekLabel
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -84,7 +87,9 @@ class PicksTest {
 
         rule.onNodeWithText("27 Nov").performClick()
         rule.waitUntil(5000) { rule.onAllNodes(hasText("Older")).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals("week=2026-11-27", server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!.encodedQuery)
+        val switched = server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!
+        assertEquals("2026-11-27", switched.queryParameter("week"))
+        assertEquals("Music Picks", switched.queryParameter("title"))
     }
 
     @Test
@@ -102,5 +107,89 @@ class PicksTest {
         assertEquals("garbage", weekLabel("garbage"))
         assertEquals(Incoming.Picks("2026-12-04"), parse(Intent(Intent.ACTION_VIEW, Uri.parse("crate://picks?week=2026-12-04"))))
         assertEquals(Incoming.Picks(null), parse(Intent(Intent.ACTION_VIEW, Uri.parse("crate://picks"))))
+        assertEquals(Incoming.Picks("2026-12-08", "From your artists"),
+            parse(Intent(Intent.ACTION_VIEW, Uri.parse("crate://picks?week=2026-12-08&title=From%20your%20artists"))))
+        assertEquals("2 new releases from your artists, 8 Dec", issueHeader(2, FROM_YOUR_ARTISTS, "2026-12-08"))
+        assertEquals("1 pick from AOTY Picks, 8 Dec", issueHeader(1, "AOTY Picks", "2026-12-08"))
+    }
+
+    private val fromArtists = """{"weeks":["2026-12-08"],"issues":[{"week":"2026-12-08","title":"From your artists","count":3},
+      {"week":"2026-12-08","title":"Music Picks","count":5}],
+      "week":"2026-12-08","title":"From your artists","picks":[
+      {"id":21,"artist":"Hammock","album":"Undercurrents","mbid":"rg-u","type":"Album","release_date":"2027-02-01",
+       "blurb":"New from Hammock: you have 6 of their albums."},
+      {"id":22,"artist":"Shane Butler","album":"Heavy Debt","mbid":"rg-d","type":"EP"},
+      {"id":23,"artist":"Grouper","album":"Owned","in_library":"mbid"}]}"""
+
+    @Test
+    fun getAll_andNotInterestedWithUndo() {
+        server.enqueue(MockResponse().setBody(fromArtists))                       // the issue
+        server.enqueue(MockResponse().setBody("""{"id":22,"hidden":true}"""))      // Not interested
+        server.enqueue(MockResponse().setBody("""{"id":22,"hidden":false}"""))     // Undo
+        server.enqueue(MockResponse().setBody(fromArtists))                       // reloaded
+        server.enqueue(MockResponse().setBody("""{"requested":2,"ids":[30,31]}""")) // Get all
+        server.enqueue(MockResponse().setBody(fromArtists))                       // reloaded
+        val prefs = Prefs(ApplicationProvider.getApplicationContext()).apply {
+            serverUrl = server.url("/").toString(); token = "t"
+        }
+        val seen = mutableListOf<String>()
+        val messages = mutableListOf<String>()
+        rule.setContent { CrateTheme {
+            PicksScreen(Api(prefs), "2026-12-08", FROM_YOUR_ARTISTS, onAlbum = {}, onMessage = { messages.add(it) },
+                onUndoable = { messages.add(it); true }, onSeen = { seen.add(it.key) })
+        } }
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("pick-22")).fetchSemanticsNodes().isNotEmpty() }
+        val first = server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!
+        assertEquals("From your artists", first.queryParameter("title"))
+        assertEquals(listOf("2026-12-08|From your artists"), seen)
+        rule.onNodeWithText("3 new releases from your artists, 8 Dec").assertIsDisplayed()
+        rule.onNodeWithText("New from Hammock: you have 6 of their albums.").assertIsDisplayed()
+
+        rule.onNode(hasText("Not interested") and hasAnyAncestor(hasTestTag("pick-22"))).performClick()
+        rule.waitUntil(5000) { server.requestCount >= 4 }
+        assertEquals("/picks/22/hide", server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!.encodedPath)
+        val undone = server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!
+        assertEquals("false", undone.queryParameter("hidden"))
+        assertEquals("Won't suggest Heavy Debt again", messages.last())
+        server.takeRequest(1, TimeUnit.SECONDS) // reload
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("pick-22")).fetchSemanticsNodes().isNotEmpty() }
+
+        rule.onNodeWithText("Get all 2").performClick()
+        rule.waitUntil(5000) { messages.contains("Getting 2 albums") }
+        val all = server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!
+        assertEquals("/picks/get", all.encodedPath)
+        assertEquals("From your artists", all.queryParameter("title"))
+    }
+
+    @Test
+    fun notInterestedWithoutUndo_dropsThePick() {
+        server.enqueue(MockResponse().setBody(fromArtists))
+        server.enqueue(MockResponse().setBody("""{"id":21,"hidden":true}"""))
+        val prefs = Prefs(ApplicationProvider.getApplicationContext()).apply { serverUrl = server.url("/").toString() }
+        rule.setContent { CrateTheme {
+            PicksScreen(Api(prefs), null, onAlbum = {}, onMessage = {}, onUndoable = { false })
+        } }
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("pick-21")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasText("Not interested") and hasAnyAncestor(hasTestTag("pick-21"))).performClick()
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("pick-21")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun theBadgeCountsIssuesYouHaventOpened() = kotlinx.coroutines.runBlocking {
+        val prefs = Prefs(ApplicationProvider.getApplicationContext()).apply {
+            serverUrl = server.url("/").toString(); seenIssues = null
+        }
+        server.enqueue(MockResponse().setBody("""[{"week":"2026-12-04","title":"Music Picks","count":5}]"""))
+        server.enqueue(MockResponse().setBody("""[{"week":"2026-12-08","title":"From your artists","count":2},
+            {"week":"2026-12-08","title":"Empty","count":0},{"week":"2026-12-04","title":"Music Picks","count":5}]"""))
+        val badge = PicksBadge(Api(prefs), prefs)
+        badge.refresh()
+        assertEquals(0, badge.unseen) // what's there on first run doesn't count
+        badge.refresh()
+        assertEquals(1, badge.unseen) // a new issue does (an all-hidden one doesn't)
+        badge.seen(listOf("2026-12-08|From your artists"))
+        assertEquals(0, badge.unseen)
+        assertEquals(setOf("2026-12-04|Music Picks", "2026-12-08|From your artists"), prefs.seenIssues)
     }
 }

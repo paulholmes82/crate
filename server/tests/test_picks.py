@@ -79,8 +79,8 @@ def test_resending_a_week_replaces_it_and_older_weeks_stay():
         c.post("/picks", json={"week": "2026-12-06", "title": "AOTY Picks",
                                "picks": [{"artist": "Boards of Canada", "album": "Inferno"}]}, headers=h)
         r2 = c.get("/picks", headers=h).json()
-        assert r2["title"] == "AOTY Picks" and r2["issues"][0] == {"week": "2026-12-06", "title": "AOTY Picks"}
-        assert r2["issues"][1] == {"week": "2026-12-04", "title": "Music Picks"}
+        assert r2["title"] == "AOTY Picks" and r2["issues"][0] == {"week": "2026-12-06", "title": "AOTY Picks", "count": 1}
+        assert r2["issues"][1] == {"week": "2026-12-04", "title": "Music Picks", "count": 2}
         assert [(x["album"], x["score"]) for x in r["picks"]] == [("Two", "8.0"),
                                                                  ("A Moonrise Was the Second Coming", None)]
         # an MBID sent before is kept when a re-send leaves it out
@@ -124,7 +124,7 @@ def test_picks_musicbrainz_lacks_get_a_catalogue_cover_and_are_checked_again_lat
     p.add_week("2026-12-04", [{"artist": "Theoxenia", "album": "Two"}])
     mb = FakeMB()
     asyncio.run(p.match_missing(mb, Cats()))
-    row = p.week("2026-12-04")[0]
+    row = p.issue("2026-12-04", "Music Picks")[0]
     assert (row["alt_id"], row["alt_cover"], row["release_date"]) == ("deezer:5", "https://dz/c.jpg", "2026-11-20")
     asked = len(mb.asked)
     asyncio.run(p.match_missing(mb, Cats()))
@@ -135,3 +135,54 @@ def test_picks_musicbrainz_lacks_get_a_catalogue_cover_and_are_checked_again_lat
     now[0] += 90 * 86400
     asyncio.run(p.match_missing(mb, Cats()))
     assert len(mb.asked) == asked + 1  # and not once it's old news
+
+
+def test_two_issues_on_one_date_stay_apart_and_hidden_picks_go():
+    s, w, h = app()
+    with TestClient(create_app(s, worker=w, start_worker=False)) as c:
+        c.post("/picks", json=WEEK, headers=h)
+        c.post("/picks", json={"week": "2026-12-04", "title": "AOTY Picks",
+                               "picks": [{"artist": "Theoxenia", "album": "Two"}]}, headers=h)
+        music = c.get("/picks?week=2026-12-04&title=Music%20Picks", headers=h).json()
+        aoty = c.get("/picks?week=2026-12-04&title=AOTY%20Picks", headers=h).json()
+        assert len(music["picks"]) == 3 and [x["album"] for x in aoty["picks"]] == ["Two"]
+        assert music["weeks"] == ["2026-12-04"]
+        two = next(x for x in music["picks"] if x["album"] == "Two")
+        assert c.post(f"/picks/{two['id']}/hide", headers=h).json() == {"id": two["id"], "hidden": True}
+        after = c.get("/picks?week=2026-12-04&title=Music%20Picks", headers=h).json()
+        assert [x["album"] for x in after["picks"]] == ["A Moonrise Was the Second Coming", "Heavy Debt"]
+        assert {"week": "2026-12-04", "title": "Music Picks", "count": 2} in c.get("/picks/issues", headers=h).json()
+        assert len(c.get("/picks?week=2026-12-04&title=AOTY%20Picks", headers=h).json()["picks"]) == 1
+        # a re-sent newsletter keeps it hidden
+        c.post("/picks", json=WEEK, headers=h)
+        assert len(c.get("/picks?week=2026-12-04&title=Music%20Picks", headers=h).json()["picks"]) == 2
+        c.post(f"/picks/{two['id']}/hide?hidden=false", headers=h)
+        assert len(c.get("/picks?week=2026-12-04&title=Music%20Picks", headers=h).json()["picks"]) == 3
+        assert c.post("/picks/999/hide", headers=h).status_code == 404
+
+
+def test_get_all_requests_what_you_dont_have():
+    s, w, h = app()
+    with TestClient(create_app(s, worker=w, start_worker=False)) as c:
+        c.post("/picks", json=WEEK, headers=h)
+        w.db.create_job("Theoxenia", "Two")
+        w.db.c.execute("INSERT INTO library(path, mtime, artist, album, rg_mbid, scanned_at) "
+                       "VALUES('/m/h', 0, 'Hammock', 'A Moonrise Was the Second Coming', 'rg-moonrise', 0)")
+        r = c.post("/picks/get?week=2026-12-04&title=Music%20Picks", headers=h).json()
+        assert r["requested"] == 1
+        assert w.db.job(r["ids"][0])["album"] == "Heavy Debt"
+        assert c.post("/picks/get?week=2026-12-04&title=Music%20Picks", headers=h).json()["requested"] == 0
+
+
+def test_an_old_database_is_migrated_to_date_and_name_issues():
+    db = D.DB(":memory:")
+    db.c.executescript("""CREATE TABLE picks(id INTEGER PRIMARY KEY AUTOINCREMENT, week TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT 'Music Picks', position INTEGER NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL,
+      rg_mbid TEXT, mbid_tried INTEGER NOT NULL DEFAULT 0, blurb TEXT, score TEXT, outlet TEXT, review_url TEXT,
+      release_date TEXT, type TEXT, created_at REAL NOT NULL, UNIQUE(week, artist, album));
+      INSERT INTO picks(week, position, artist, album, created_at) VALUES('2026-12-04', 0, 'A', 'B', 1);""")
+    p = Picks(db)
+    assert [x["album"] for x in p.issue("2026-12-04", "Music Picks")] == ["B"]
+    p.add_week("2026-12-04", [{"artist": "A", "album": "B"}], "AOTY Picks")  # allowed now
+    assert len(p.issues()) == 2
+    Picks(db)  # and migrating twice is harmless

@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     itunes_country: str = "GB"
     mb_recheck_days: float = 3
 
+    # New releases from your artists: once a week, albums and EPs by artists in your library, from six weeks ago
+    # to six months ahead, go into Picks as "From your artists". watch_types can add "single".
+    watch_enabled: bool = True
+    watch_every_days: float = 7
+    watch_types: str = "album,ep"
+
     # Optional AcoustID fingerprint check (needs fpcalc; free key from acoustid.org)
     acoustid_key: str = ""
 

@@ -177,7 +177,25 @@ data class Pick(
 )
 
 @Serializable
-data class PicksIssue(val week: String, val title: String = "Music Picks")
+data class PicksIssue(val week: String, val title: String = "Music Picks", val count: Int = 0) {
+    /** Issues are a date plus a name: two can share a date. */
+    val key get() = "$week|$title"
+}
+
+@Serializable
+data class GetAllResult(val requested: Int = 0, val ids: List<Int> = emptyList())
+
+@Serializable
+data class WatchStatus(
+    val enabled: Boolean = true,
+    val running: Boolean = false,
+    val artists: Int = 0,
+    val checked: Int = 0,
+    val found: Int = 0,
+    val error: String? = null,
+    @SerialName("last_run_at") val lastRunAt: Double? = null,
+    @SerialName("last_found") val lastFound: Int = 0,
+)
 
 @Serializable
 data class PicksWeek(
@@ -294,6 +312,12 @@ class Prefs(context: Context) {
             k.toIntOrNull()?.let { id -> id to v }
         }.toMap()
         set(v) = put("seen_statuses", v.entries.joinToString(",") { "${it.key}=${it.value}" })
+
+    /** Picks issues already looked at (their keys), for the Picks tab's badge. Null until the first check. */
+    var seenIssues: Set<String>?
+        get() = if (p.contains("seen_issues")) str("seen_issues").split('\n').filter { it.isNotBlank() }.toSet() else null
+        set(v) = if (v == null) p.edit().remove("seen_issues").apply()
+            else p.edit().putString("seen_issues", v.joinToString("\n")).apply()
 
     val configured get() = serverUrl.isNotBlank() || remoteUrl.isNotBlank()
     val hasRemote get() = remoteUrl.isNotBlank()
@@ -451,7 +475,20 @@ class Api(private val prefs: Prefs) {
     suspend fun registerDevice(d: NewDevice): DeviceResult = post("devices", json.encodeToString(d))
     suspend fun unregisterDevice(endpoint: String) { call("DELETE", "devices", mapOf("endpoint" to endpoint)) }
     suspend fun testNotification(): TestResult = post("notifications/test")
-    suspend fun picks(week: String? = null): PicksWeek = get("picks", week?.let { mapOf("week" to it) } ?: emptyMap())
+    suspend fun picks(week: String? = null, title: String? = null): PicksWeek = get("picks", buildMap {
+        week?.let { put("week", it) }
+        title?.let { put("title", it) }
+    })
+    suspend fun pickIssues(): List<PicksIssue> = get("picks/issues")
+    /** Requests every pick in an issue you don't have and haven't asked for. */
+    suspend fun getIssue(week: String, title: String): GetAllResult =
+        json.decodeFromString(call("POST", "picks/get", mapOf("week" to week, "title" to title), body = "{}"))
+    /** "Not interested" (or, with hidden = false, undo it). */
+    suspend fun hidePick(id: Int, hidden: Boolean = true) {
+        call("POST", "picks/$id/hide", mapOf("hidden" to hidden.toString()), body = "{}")
+    }
+    suspend fun watchStatus(): WatchStatus = get("watch")
+    suspend fun checkNewReleases(): WatchStatus = post("watch/run")
     suspend fun libraryStatus(): LibraryStatus = get("library/status")
     suspend fun album(id: String): AlbumDetail = get("albums/$id")
     suspend fun albumByName(artist: String, album: String): AlbumDetail =

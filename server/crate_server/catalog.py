@@ -21,7 +21,7 @@ from .matching import Release, Track, title_sim
 
 log = logging.getLogger(__name__)
 
-UA = "crate-server/0.7 ( https://github.com/paulholmes82/crate )"
+UA = "crate-server/0.8 ( https://github.com/paulholmes82/crate )"
 MIN_MATCH = 0.75
 _SUFFIX = re.compile(r"\s+-\s+(EP|Single)$", re.I)  # iTunes: "Name - EP"
 

@@ -20,6 +20,7 @@ from .catalog import Catalogs
 from .config import Settings
 from .library import Library, key as name_key
 from .picks import WEEK, Picks
+from .watch import Watcher
 from .musicbrainz import MusicBrainz
 from .notify import Devices, Notifier
 from .slskd import Slskd
@@ -120,11 +121,16 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.catalogs = Catalogs.default(s.discogs_token, s.itunes_country)
         if getattr(worker, "albums", None) is None:
             worker.albums = Albums(worker.db, worker.mb, worker.catalogs)
+        if getattr(worker, "watcher", None) is None:
+            worker.watcher = Watcher(worker.db, worker.mb, worker.library, worker.picks, worker.db, worker.notifier,
+                                     every_days=s.watch_every_days, types=s.watch_types)
         app.state.worker = worker
         tasks = [asyncio.create_task(worker.run_forever()), asyncio.create_task(worker.library.run_forever())] \
             if start_worker else []
         if worker.mb is not None:  # cheap when there's nothing to match, so it runs in tests too
             tasks.append(asyncio.create_task(worker.picks.run_forever(worker.mb, worker.catalogs)))
+        if start_worker and s.watch_enabled:
+            tasks.append(asyncio.create_task(worker.watcher.run_forever()))
         yield
         for t in tasks:
             t.cancel()
@@ -266,28 +272,70 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         w.picks.nudge()  # its loop looks up the ones sent without a MusicBrainz ID
         return {"week": body.week, "picks": n}
 
-    @app.get("/picks", dependencies=[Depends(auth)])
-    def get_picks(week: str | None = None, w: Worker = Depends(W)):
-        """A week's picks (the latest by default), marked In library / requested like search results."""
-        issues = w.picks.issues()
-        weeks = [i["week"] for i in issues]
-        week = week or (weeks[0] if weeks else None)
-        rows = w.picks.week(week) if week else []
+    def pick_out(w: Worker, rows: list[dict]) -> list[dict]:
         marks = annotate([{"id": p["rg_mbid"], "artist": p["artist"], "title": p["album"]} for p in rows],
                          w.library, w.db.jobs(limit=100000))
-        picks = []
-        for p, m in zip(rows, marks):
-            picks.append({
-                "id": p["id"], "artist": p["artist"], "album": p["album"], "mbid": p["rg_mbid"],
-                "blurb": p["blurb"], "score": p["score"], "outlet": p["outlet"], "review_url": p["review_url"],
-                "release_date": p["release_date"], "type": p["type"],
-                "cover_url": f"https://coverartarchive.org/release-group/{p['rg_mbid']}/front-250"
-                             if p["rg_mbid"] else p["alt_cover"],
-                "album_id": p["rg_mbid"] or p["alt_id"],
-                "in_library": m["in_library"], "request_id": m["request_id"], "request_status": m["request_status"],
-            })
-        title = next((i["title"] for i in issues if i["week"] == week), None)
-        return {"weeks": weeks, "issues": issues, "week": week, "title": title, "picks": picks}
+        return [{
+            "id": p["id"], "artist": p["artist"], "album": p["album"], "mbid": p["rg_mbid"],
+            "blurb": p["blurb"], "score": p["score"], "outlet": p["outlet"], "review_url": p["review_url"],
+            "release_date": p["release_date"], "type": p["type"],
+            "cover_url": f"https://coverartarchive.org/release-group/{p['rg_mbid']}/front-250"
+                         if p["rg_mbid"] else p["alt_cover"],
+            "album_id": p["rg_mbid"] or p["alt_id"],
+            "in_library": m["in_library"], "request_id": m["request_id"], "request_status": m["request_status"],
+        } for p, m in zip(rows, marks)]
+
+    def find_issue(w: Worker, week: str | None, title: str | None) -> tuple[list[dict], str | None, str | None]:
+        """The issue asked for: by date and name, by date alone (its first issue), or the newest."""
+        issues = w.picks.issues()
+        hit = next((i for i in issues if (not week or i["week"] == week) and (not title or i["title"] == title)),
+                   None)
+        return issues, (hit["week"] if hit else week), (hit["title"] if hit else title)
+
+    @app.get("/picks/issues", dependencies=[Depends(auth)])
+    def picks_issues(w: Worker = Depends(W)):
+        """Just the list of issues, newest first: cheap, for the app's "new picks" badge."""
+        return w.picks.issues()
+
+    @app.get("/picks", dependencies=[Depends(auth)])
+    def get_picks(week: str | None = None, title: str | None = None, w: Worker = Depends(W)):
+        """An issue's picks (the newest by default), marked In library / requested like search results."""
+        issues, week, title = find_issue(w, week, title)
+        rows = w.picks.issue(week, title) if week and title else []
+        weeks = list(dict.fromkeys(i["week"] for i in issues))
+        return {"weeks": weeks, "issues": issues, "week": week, "title": title, "picks": pick_out(w, rows)}
+
+    @app.post("/picks/get", dependencies=[Depends(auth)])
+    def get_whole_issue(week: str, title: str, w: Worker = Depends(W)):
+        """Requests every pick in an issue that isn't in the library or already requested."""
+        rows = pick_out(w, w.picks.issue(week, title))
+        made = []
+        for p in rows:
+            if p["in_library"] or p["request_id"]:
+                continue
+            job, created = create(w, NewRequest(artist=p["artist"], album=p["album"],
+                                                release_group_mbid=p["mbid"]))
+            if created:
+                made.append(job["id"])
+        return {"requested": len(made), "ids": made}
+
+    @app.post("/picks/{pick_id}/hide", dependencies=[Depends(auth)])
+    def hide_pick(pick_id: int, hidden: bool = True, w: Worker = Depends(W)):
+        """Not interested: hides a pick, and the new-release check won't suggest it again. hidden=false undoes it."""
+        if not w.picks.hide(pick_id, hidden):
+            raise HTTPException(404, "no such pick")
+        return {"id": pick_id, "hidden": hidden}
+
+    @app.get("/watch", dependencies=[Depends(auth)])
+    def watch_status(w: Worker = Depends(W)):
+        """The new-release check: when it last ran, what it found, and progress while it runs."""
+        return {**w.watcher.status(), "enabled": s.watch_enabled}
+
+    @app.post("/watch/run", dependencies=[Depends(auth)], status_code=202)
+    async def watch_run(w: Worker = Depends(W)):
+        """Checks your artists for new releases now, in the background."""
+        w.watcher.start()
+        return {**w.watcher.status(), "enabled": s.watch_enabled}
 
     @app.get("/library/status", dependencies=[Depends(auth)])
     def library_status(w: Worker = Depends(W)):

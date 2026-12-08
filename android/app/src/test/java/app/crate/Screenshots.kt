@@ -80,6 +80,9 @@ class Screenshots {
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNode(hasText("Picks") and hasClickAction()).performClick()
         waitFor("AOTY Picks · 6 Dec")
+        // The newest issue opens first: new releases from the artists in the library
+        rule.waitUntil(20_000) { rule.onAllNodes(hasText("from your artists", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        shot("$theme-2c-new-releases", 1500)
         rule.onNodeWithText("4 Dec").performClick()
         rule.waitUntil(20_000) { rule.onAllNodes(hasText("from Music Picks", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         shot("$theme-2b-picks")

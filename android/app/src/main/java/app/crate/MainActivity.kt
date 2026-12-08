@@ -36,8 +36,10 @@ import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -65,6 +67,7 @@ import androidx.navigation.navArgument
 import app.crate.data.Album
 import app.crate.data.Api
 import app.crate.data.Jobs
+import app.crate.data.PicksBadge
 import app.crate.data.Prefs
 import app.crate.ui.CrateTheme
 import app.crate.ui.AlbumScreen
@@ -79,7 +82,7 @@ sealed interface Incoming {
     data class Open(val id: Int) : Incoming
     data class Get(val mbid: String?, val artist: String, val album: String) : Incoming
     data class Search(val text: String) : Incoming
-    data class Picks(val week: String?) : Incoming
+    data class Picks(val week: String?, val title: String? = null) : Incoming
 }
 
 fun parse(intent: Intent?): Incoming? {
@@ -97,7 +100,7 @@ fun parse(intent: Intent?): Incoming? {
         "get" -> Incoming.Get(uri.getQueryParameter("mbid"), uri.getQueryParameter("artist").orEmpty(),
             uri.getQueryParameter("album").orEmpty())
         "search" -> uri.getQueryParameter("q")?.let { Incoming.Search(it) }
-        "picks" -> Incoming.Picks(uri.getQueryParameter("week"))
+        "picks" -> Incoming.Picks(uri.getQueryParameter("week"), uri.getQueryParameter("title"))
         else -> null
     }
 }
@@ -125,11 +128,15 @@ private object Routes {
     const val SEARCH = "search?q={q}"
     const val DETAIL = "request/{id}"
     const val SETTINGS = "settings"
-    const val PICKS = "picks?week={week}"
+    const val PICKS = "picks?week={week}&title={title}"
     const val ALBUM = "album?id={id}&artist={artist}&title={title}"
     fun album(id: String?, artist: String, title: String) =
         "album?id=${Uri.encode(id.orEmpty())}&artist=${Uri.encode(artist)}&title=${Uri.encode(title)}"
-    fun picks(week: String? = null) = if (week == null) "picks" else "picks?week=${Uri.encode(week)}"
+    fun picks(week: String? = null, title: String? = null) = when {
+        week == null -> "picks"
+        title == null -> "picks?week=${Uri.encode(week)}"
+        else -> "picks?week=${Uri.encode(week)}&title=${Uri.encode(title)}"
+    }
     fun search(q: String? = null) = if (q == null) "search" else "search?q=${Uri.encode(q)}"
     fun detail(id: Int) = "request/$id"
     val TABS = setOf(REQUESTS, PICKS, SEARCH)
@@ -147,6 +154,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
     // NavHost sets up its graph during the first composition; navigating before that throws.
     val navReady = entry != null
     val jobs = remember { Jobs(api) }
+    val picksBadge = remember { PicksBadge(api, prefs) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     // Notifications: once the server is set up, ask to post them (Android 13+), then register with the ntfy app.
@@ -165,13 +173,14 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
 
     // Keep the request list (and the tab badge) fresh while the app is on screen.
     LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { jobs.poll() } }
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { picksBadge.poll() } }
 
     LaunchedEffect(incoming, navReady) {
         if (!navReady) return@LaunchedEffect
         when (val i = incoming) {
             is Incoming.Open -> nav.navigate(Routes.detail(i.id))
             is Incoming.Search -> nav.navigate(Routes.search(i.text)) { launchSingleTop = true }
-            is Incoming.Picks -> nav.navigate(Routes.picks(i.week)) { popUpTo(Routes.REQUESTS) }
+            is Incoming.Picks -> nav.navigate(Routes.picks(i.week, i.title)) { popUpTo(Routes.REQUESTS) }
             is Incoming.Get -> try {
                 val job = if (i.mbid != null) api.createByMbid(i.mbid)
                 else api.create(Album(id = "", title = i.album, artist = i.artist))
@@ -213,7 +222,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                 else -> {}
             }
         },
-        bottomBar = { if (route == null || route in Routes.TABS) BottomBar(nav, route, jobs.needsYou) },
+        bottomBar = { if (route == null || route in Routes.TABS) BottomBar(nav, route, jobs.needsYou, picksBadge.unseen) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         val content = if (route == Routes.DETAIL || route == Routes.ALBUM) Modifier.padding(bottom = pad.calculateBottomPadding()) else Modifier.padding(pad)
@@ -229,10 +238,16 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                     onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
                     modifier = Modifier.testTag("screen-find"))
             }
-            composable(Routes.PICKS, arguments = listOf(navArgument("week") { type = NavType.StringType; nullable = true })) {
-                PicksScreen(api, it.arguments?.getString("week"),
+            composable(Routes.PICKS, arguments = listOf("week", "title").map { name ->
+                navArgument(name) { type = NavType.StringType; nullable = true }
+            }) {
+                PicksScreen(api, it.arguments?.getString("week"), it.arguments?.getString("title"),
                     onAlbum = { p -> nav.navigate(Routes.album(p.albumId, p.artist, p.album)) },
                     onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
+                    onUndoable = { msg ->
+                        snackbar.showSnackbar(msg, "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed
+                    },
+                    onSeen = { issue -> picksBadge.seen(listOf(issue.key)) },
                     modifier = Modifier.testTag("screen-picks"))
             }
             composable(Routes.DETAIL, arguments = listOf(navArgument("id") { type = NavType.IntType })) {
@@ -260,7 +275,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
 }
 
 @Composable
-private fun BottomBar(nav: NavHostController, route: String?, needsYou: Int) {
+private fun BottomBar(nav: NavHostController, route: String?, needsYou: Int, newPicks: Int = 0) {
     NavigationBar {
         NavigationBarItem(
             selected = route == Routes.REQUESTS,
@@ -275,7 +290,11 @@ private fun BottomBar(nav: NavHostController, route: String?, needsYou: Int) {
         NavigationBarItem(
             selected = route == Routes.PICKS,
             onClick = { if (route != Routes.PICKS) nav.navigate(Routes.picks()) { popUpTo(Routes.REQUESTS); launchSingleTop = true } },
-            icon = { Icon(if (route == Routes.PICKS) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome, null) },
+            icon = {
+                BadgedBox(badge = { if (newPicks > 0) Badge { Text("$newPicks") } }) {
+                    Icon(if (route == Routes.PICKS) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome, null)
+                }
+            },
             label = { Text("Picks") },
         )
         NavigationBarItem(

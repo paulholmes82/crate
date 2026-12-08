@@ -11,6 +11,8 @@ Releases page → Settings → Check for update).
 | **0.5** | Proper notifications | Nothing: uses the ntfy app already on the phone | **Done** (app 0.5.0) |
 | **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | **Done** (app 0.6.0; both newsletter prompts send their picks) |
 | **0.7** | Album pages, and albums MusicBrainz doesn't have | Nothing (a Discogs token is optional) | **Done** (app 0.7.0) |
+| **0.8** | New releases from your artists, and Picks polish | Nothing | **Done** (app 0.8.0) |
+| **0.9** | Artist pages and library upgrades | Nothing | |
 
 ## 0.2: Look and feel (done)
 
@@ -118,12 +120,39 @@ newsletters sent on the same date would share one.
      from Deezer or Apple Music meanwhile.
 - Coming back from an album page keeps the search results and Picks where you left them.
 
+## 0.8: New releases from your artists, and Picks polish (done)
+
+- **From your artists.** Once a week Crate checks MusicBrainz for albums and EPs by every artist in the library,
+  from the last 6 weeks and up to 6 months ahead. Anything you don't have, haven't asked for and haven't hidden goes into
+  Picks as a **From your artists** issue, with a notification. Upcoming albums show their release date, and Get
+  waits for release day as usual. Artists are matched to MusicBrainz once (from an album's MusicBrainz tags where
+  possible) and remembered.
+- **Picks polish:**
+  - **Get all** for an issue;
+  - **Not interested** hides a pick, and the artist check never suggests it again;
+  - a badge on the Picks tab when a new issue arrives;
+  - issues are told apart by name as well as date, so two on the same day no longer collide.
+- Settings → New releases shows the last check and has **Check now**; the notifications have their own **New picks**
+  channel. Server options: `CRATE_WATCH_ENABLED`, `CRATE_WATCH_EVERY_DAYS`, `CRATE_WATCH_TYPES` (add `single`).
+
+## 0.9: Artist pages and library upgrades
+
+- **Artist pages.** Tap an artist to see their discography with In library and requested marked, and Get the gaps.
+- **Library upgrades.** The library scan also finds albums you only have as MP3 (offering the FLAC) and albums missing
+  tracks compared with MusicBrainz (offering to fill the gaps, reusing the per-track fetching).
+
 ## Backlog
 
-Nothing waiting.
+- **Back up Crate's database** (`crate.db`: requests, picks, phones, library index) in the nightly backup. Needs
+  Paul's OK, as it changes the backup script.
+- **Server health in Settings:** slskd connected, the LaCie mounted, free space; a notification if the drive goes
+  missing instead of downloads quietly failing.
+- **Auto-get for chosen artists:** new releases from artists you pick are requested without asking.
+- **Album pages when MusicBrainz is busy:** show the cached page rather than an error.
+- **Deezer's capitals:** tidy titles like "KOOL FAITH / LOOSIES II" on album pages.
 
 ## Later ideas
 
-- Spectral "fake FLAC" detection.
+- Spectral "fake FLAC" detection: reject FLACs that were converted from MP3, like any other bad file.
 - Per-request format preference (FLAC only / MP3 OK).
 - A home-screen widget showing what's downloading.

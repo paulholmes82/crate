@@ -31,6 +31,8 @@ data class PushEvent(
     val date: String? = null,
     /** For "Needs you": the best source, which "Use best source" picks. */
     val candidate: Int? = null,
+    /** Where tapping it goes, e.g. crate://picks?week=2026-12-08&title=From%20your%20artists */
+    val url: String? = null,
 ) {
     companion object {
         private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
@@ -45,6 +47,7 @@ enum class Channel(val id: String, val label: String, val description: String, v
     Waiting("waiting", "Waiting", "Not out yet, or still looking", NotificationManager.IMPORTANCE_LOW),
     GaveUp("gave_up", "Gave up", "Crate couldn't find an album", NotificationManager.IMPORTANCE_DEFAULT),
     Downloading("downloading", "Started downloading", "A download has started (quiet)", NotificationManager.IMPORTANCE_MIN),
+    NewPicks("new_picks", "New picks", "New albums from the artists in your library", NotificationManager.IMPORTANCE_DEFAULT),
     Other("other", "Other", "Tests and anything else", NotificationManager.IMPORTANCE_DEFAULT);
 
     companion object {
@@ -54,6 +57,7 @@ enum class Channel(val id: String, val label: String, val description: String, v
             "not_released", "retrying" -> Waiting
             "failed" -> GaveUp
             "downloading" -> Downloading
+            "new_picks" -> NewPicks
             else -> Other
         }
     }
@@ -80,13 +84,20 @@ object Notify {
     /** One notification per album (its request id), so news about the same album replaces the last. */
     fun notificationId(e: PushEvent) = e.id ?: (Int.MAX_VALUE - Channel.of(e.kind).ordinal)
 
-    fun open(context: Context, id: Int?): PendingIntent {
+    /** Where tapping a notification goes: its own crate:// link (nothing else), its request, or the list. */
+    fun link(id: Int?, url: String? = null): String = when {
+        url != null && url.startsWith("crate://") -> url
+        id != null -> "crate://request/$id"
+        else -> "crate://requests"
+    }
+
+    fun open(context: Context, id: Int?, url: String? = null): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
-            data = Uri.parse(if (id != null) "crate://request/$id" else "crate://requests")
+            data = Uri.parse(link(id, url))
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        return PendingIntent.getActivity(context, id ?: 0, intent,
+        return PendingIntent.getActivity(context, id ?: (url?.hashCode() ?: 0), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
@@ -99,7 +110,7 @@ object Notify {
             .setContentTitle(e.title)
             .setContentText(e.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(e.body))
-            .setContentIntent(open(context, e.id))
+            .setContentIntent(open(context, e.id, e.url))
             .setAutoCancel(true)
             .setGroup(GROUP)
             .setPriority(when (ch) {

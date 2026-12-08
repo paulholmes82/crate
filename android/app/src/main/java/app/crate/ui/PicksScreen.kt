@@ -58,25 +58,51 @@ internal fun weekLabel(week: String, today: LocalDate = LocalDate.now()): String
     d.format(DateTimeFormatter.ofPattern(if (d.year == today.year) "d MMM" else "d MMM yyyy", Locale.UK))
 }.getOrDefault(week)
 
+const val FROM_YOUR_ARTISTS = "From your artists"
+
 /** "4 Dec" for the weekly newsletter, "AOTY Picks · 6 Dec" for any other. */
 internal fun issueLabel(i: PicksIssue) =
     if (i.title == "Music Picks") weekLabel(i.week) else "${i.title} · ${weekLabel(i.week)}"
 
-/** The weekly newsletter's picks, newest week first, each with Get (or where it's at). */
+/** "3 picks from Music Picks, 4 Dec", or "2 new releases from your artists, 8 Dec". */
+internal fun issueHeader(count: Int, title: String?, week: String?): String {
+    val date = weekLabel(week.orEmpty())
+    return if (title == FROM_YOUR_ARTISTS) "$count new ${if (count == 1) "release" else "releases"} from your artists, $date"
+    else "$count ${if (count == 1) "pick" else "picks"} from ${title ?: "Music Picks"}, $date"
+}
+
+/** A pick you could still Get: not in the library, not asked for. */
+private fun gettable(p: Pick, requested: Map<Int, Int>) =
+    p.inLibrary == null && p.requestId == null && p.id !in requested
+
+/**
+ * Picks, newest issue first: the newsletters, and new releases from the artists in your library. Each pick has Get
+ * (or where it's at) and Not interested; an issue has Get all.
+ */
 @Composable
-fun PicksScreen(api: Api, initialWeek: String?, onAlbum: (Pick) -> Unit,
+fun PicksScreen(api: Api, initialWeek: String?, initialTitle: String? = null, onAlbum: (Pick) -> Unit,
                 onMessage: (String) -> Unit,
-                modifier: Modifier = Modifier) {
+                modifier: Modifier = Modifier,
+                /** Shows a message with Undo; true if Undo was tapped. */
+                onUndoable: suspend (String) -> Boolean = { onMessage(it); false },
+                onSeen: (PicksIssue) -> Unit = {}) {
     var week by rememberSaveable { mutableStateOf(initialWeek) }
+    var title by rememberSaveable { mutableStateOf(initialTitle) }
+    var reload by remember { mutableStateOf(0) }
     var data by rememberSaveable(stateSaver = jsonSaver<PicksWeek>()) { mutableStateOf<PicksWeek?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var gettingAll by remember { mutableStateOf(false) }
     val requested = remember { mutableStateMapOf<Int, Int>() } // pick id -> request made here
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(week) {
+    LaunchedEffect(week, title, reload) {
         loading = true
-        try { data = api.picks(week); error = null } catch (e: Exception) { error = e.message }
+        try {
+            val d = api.picks(week, title)
+            data = d; error = null
+            if (d.week != null && d.title != null) onSeen(PicksIssue(d.week, d.title))
+        } catch (e: Exception) { error = e.message }
         loading = false
     }
 
@@ -86,7 +112,8 @@ fun PicksScreen(api: Api, initialWeek: String?, onAlbum: (Pick) -> Unit,
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 d.issues.forEach { issue ->
-                    FilterChip(selected = issue.week == d.week, onClick = { week = issue.week },
+                    FilterChip(selected = issue.week == d.week && issue.title == d.title,
+                        onClick = { week = issue.week; title = issue.title },
                         label = { Text(issueLabel(issue)) })
                 }
             }
@@ -95,17 +122,48 @@ fun PicksScreen(api: Api, initialWeek: String?, onAlbum: (Pick) -> Unit,
         when {
             error != null && d == null -> EmptyState(Icons.Outlined.CloudOff, "Can't load picks", error!!)
             d != null && d.picks.isEmpty() && !loading -> EmptyState(Icons.Outlined.AutoAwesome, "No picks yet",
-                "Your weekly music newsletter adds its picks here every Friday morning.")
+                "Your weekly music newsletter adds its picks here every Friday morning, " +
+                    "and new albums from the artists in your library appear here as they're announced.")
         }
         if (d != null && d.picks.isNotEmpty()) {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    Text("${d.picks.size} ${if (d.picks.size == 1) "pick" else "picks"} from " +
-                        "${d.title ?: "Music Picks"}, ${weekLabel(d.week.orEmpty())}",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(issueHeader(d.picks.size, d.title, d.week), Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val left = d.picks.count { gettable(it, requested) }
+                        if (left > 1 && d.week != null && d.title != null) {
+                            TextButton(enabled = !gettingAll, onClick = {
+                                gettingAll = true
+                                scope.launch {
+                                    try {
+                                        val r = api.getIssue(d.week, d.title)
+                                        onMessage(if (r.requested == 1) "Getting 1 album" else "Getting ${r.requested} albums")
+                                        reload++
+                                    } catch (e: Exception) {
+                                        onMessage(e.message ?: "Couldn't request them")
+                                    }
+                                    gettingAll = false
+                                }
+                            }) { Text("Get all $left") }
+                        }
+                    }
                 }
                 items(d.picks, key = { it.id }) { pick ->
-                    PickCard(pick, requested[pick.id], { onAlbum(pick) }) {
+                    PickCard(pick, requested[pick.id], { onAlbum(pick) }, onHide = {
+                        scope.launch {
+                            try {
+                                api.hidePick(pick.id)
+                                data = d.copy(picks = d.picks.filter { it.id != pick.id })
+                                if (onUndoable("Won't suggest ${pick.album} again")) {
+                                    api.hidePick(pick.id, hidden = false)
+                                    reload++
+                                }
+                            } catch (e: Exception) {
+                                onMessage(e.message ?: "Couldn't hide it")
+                            }
+                        }
+                    }) {
                         scope.launch {
                             try {
                                 val job = api.create(Album(id = pick.mbid.orEmpty(), title = pick.album, artist = pick.artist))
@@ -123,7 +181,7 @@ fun PicksScreen(api: Api, initialWeek: String?, onAlbum: (Pick) -> Unit,
 }
 
 @Composable
-private fun PickCard(pick: Pick, justRequested: Int?, onOpen: () -> Unit, onGet: () -> Unit) {
+private fun PickCard(pick: Pick, justRequested: Int?, onOpen: () -> Unit, onHide: () -> Unit, onGet: () -> Unit) {
     val context = LocalContext.current
     val requestId = justRequested ?: pick.requestId
     val status = if (justRequested != null) "queued" else pick.requestStatus
@@ -158,7 +216,10 @@ private fun PickCard(pick: Pick, justRequested: Int?, onOpen: () -> Unit, onGet:
                 when {
                     owned -> InLibraryBadge(pick.inLibrary != "name")
                     status != null -> StatusChip(status)
-                    else -> FilledTonalButton(onClick = onGet) { Text("Get") }
+                    else -> {
+                        TextButton(onClick = onHide) { Text("Not interested") }
+                        FilledTonalButton(onClick = onGet) { Text("Get") }
+                    }
                 }
             }
         }

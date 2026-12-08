@@ -47,9 +47,16 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
   Albums you already have show **In library**; albums you've already asked for show their status, and tapping one
   opens the request.
 - **Picks:** the weekly music newsletter's recommendations, newest first, with cover, outlet and score, the
-  blurb, a link to the review and **Get** (or In library / where the request is at). Chips switch between weeks and
-  other issues such as AOTY Picks. The newsletter sends its picks to Crate (`POST /picks`) and its ntfy push opens
-  this tab (`crate://picks?week=YYYY-MM-DD`). Picks sent without a MusicBrainz ID are looked up by the server.
+  blurb, a link to the review and **Get** (or In library / where the request is at). Chips switch between issues
+  (each week's newsletter, AOTY Picks, From your artists). **Get all** requests everything in an issue you don't have;
+  **Not interested** hides a pick for good (with Undo). The tab shows a badge when an issue arrives you haven't
+  opened. The newsletter sends its picks to Crate (`POST /picks`) and its ntfy push opens this tab
+  (`crate://picks?week=YYYY-MM-DD&title=…`). Picks sent without a MusicBrainz ID are looked up by the server.
+- **From your artists:** once a week the server looks up every artist in your library on MusicBrainz and finds their
+  albums and EPs from the last six weeks and the next six months. Anything you don't have, haven't asked for and
+  haven't hidden arrives in Picks as a **From your artists** issue, with a **New picks** notification. Artists are
+  matched once (from an album's MusicBrainz tags where possible; names shared by several artists are skipped) and
+  remembered. Settings → New releases shows the last check, with **Check now**.
 - **Album pages:** tap any search result or pick to see its tracklist with lengths, type, release date, label and
   other editions (CD, vinyl, deluxe), with **Get** (or In library / its request). For albums MusicBrainz doesn't have,
   the page says where the tracklist came from (Deezer, Apple Music or Discogs). If no catalogue has it, the page
@@ -58,7 +65,8 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
   **Use this**.
 - **Notifications:** instant, through the **ntfy app** (UnifiedPush), with no Google services. Each kind has its
   own channel, so you can mute any of them: **In library**, **Needs you** (with **Use best source**), **Waiting**
-  (not out yet, still looking), **Gave up**, and a quiet **Started downloading**. Tapping one opens the request.
+  (not out yet, still looking), **Gave up**, a quiet **Started downloading**, and **New picks**. Tapping one opens
+  the request (or, for New picks, the issue).
   Without the ntfy app, the app checks every 15 minutes instead. Settings → Notifications shows which, with **Send
   a test**. Once a phone is registered, Crate stops posting plain-text messages to the ntfy topic, so nothing
   arrives twice. If no phone takes an event, it still goes to the topic.
@@ -178,10 +186,15 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | POST | `/notifications/test` | Push a test notification to every registered phone |
 | GET | `/library/status` | Album count, last scan, progress while scanning |
 | POST | `/library/scan` | Rescan now (in the background; only changed folders are re-read) |
-| POST | `/picks` | A newsletter issue: `{week: "YYYY-MM-DD", title, picks: [{artist, album, mbid?, blurb?, score?, outlet?, review_url?, release_date?, type?}]}`. Sending the same week again replaces it; missing MBIDs are looked up in the background |
+| POST | `/picks` | A newsletter issue: `{week: "YYYY-MM-DD", title, picks: [{artist, album, mbid?, blurb?, score?, outlet?, review_url?, release_date?, type?}]}`. Sending the same date and title again replaces that issue (hidden picks stay hidden); missing MBIDs are looked up in the background |
 | GET | `/albums/{id}` | An album page: a MusicBrainz release-group ID, or `deezer:…`, `itunes:…`, `discogs:…`. Tracks, type, date, label, editions, `in_library` and request status. Cached for 3 days |
 | GET | `/albums?artist=&album=` | The same, by name: MusicBrainz first, then the catalogues. 404 when nobody has it |
-| GET | `/picks?week=` | An issue's picks (the latest by default), with `issues`, cover URLs, `in_library` and request status |
+| GET | `/picks?week=&title=` | An issue's picks (the newest by default; a date alone gives its first issue), with `issues` (`week`, `title`, `count`), cover URLs, `in_library` and request status. Hidden picks are left out |
+| GET | `/picks/issues` | Just the issues, newest first |
+| POST | `/picks/get?week=&title=` | Get all: requests every pick in the issue you don't have or haven't asked for |
+| POST | `/picks/{id}/hide` | Not interested (`?hidden=false` undoes it). Hidden picks are never suggested again |
+| GET | `/watch` | The new-release check: last run, how many it found, progress while it runs |
+| POST | `/watch/run` | Check your artists for new releases now |
 
 Send the token as `Authorization: Bearer <token>` or `?token=`.
 
