@@ -18,6 +18,13 @@ fun secret(name: String): String? =
     (findProperty(name) as String?) ?: System.getenv(name)
 val keystorePath: String? = secret("CRATE_KEYSTORE")
 
+val robolectricRuntime: Configuration by configurations.creating { isTransitive = false }
+val robolectricDir = layout.buildDirectory.dir("robolectric-jars")
+val robolectricJars = tasks.register<Copy>("robolectricJars") {
+    from(robolectricRuntime)
+    into(robolectricDir)
+}
+
 android {
     namespace = "app.crate"
     compileSdk = 35
@@ -57,6 +64,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Robolectric's Android runtime comes through Gradle (see robolectricRuntime below)
+        // rather than Robolectric's own downloader, which ignores proxies and retries.
+        unitTests.all {
+            it.dependsOn(robolectricJars)
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", robolectricDir.get().asFile.absolutePath)
+        }
+    }
     buildFeatures { compose = true; buildConfig = true }
 }
 
@@ -76,4 +93,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    // Must match the SDK the tests run on (NavigationTest: @Config(sdk = [35]))
+    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

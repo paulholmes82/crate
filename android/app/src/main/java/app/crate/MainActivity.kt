@@ -108,8 +108,11 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
     val say: (String) -> Unit = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
+    // NavHost sets up its graph during the first composition; navigating before that throws.
+    val navReady = entry != null
 
-    LaunchedEffect(incoming) {
+    LaunchedEffect(incoming, navReady) {
+        if (!navReady) return@LaunchedEffect
         when (val i = incoming) {
             is Incoming.Open -> nav.navigate(Routes.detail(i.id))
             is Incoming.Search -> nav.navigate(Routes.search(i.text)) { launchSingleTop = true }
@@ -125,7 +128,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
         }
         if (incoming != null) consumed()
     }
-    LaunchedEffect(Unit) { if (!prefs.configured) nav.navigate(Routes.SETTINGS) }
+    LaunchedEffect(navReady) { if (navReady && !prefs.configured) nav.navigate(Routes.SETTINGS) }
 
     Scaffold(
         topBar = {
@@ -174,11 +177,16 @@ private fun BottomBar(nav: NavHostController, route: String?) {
             NavigationBarItem(
                 selected = route == r,
                 onClick = {
-                    val target = if (r == Routes.SEARCH) Routes.search() else r
-                    nav.navigate(target) {
-                        popUpTo(Routes.REQUESTS) { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+                    // Requests is the home tab: go back to it. The other tabs sit directly on top of it.
+                    // (No saveState/restoreState: restoring the home tab's saved state brought back
+                    // whatever tab had been on top of it, e.g. Settings after first launch.)
+                    if (r == Routes.REQUESTS) {
+                        if (!nav.popBackStack(Routes.REQUESTS, inclusive = false)) nav.navigate(Routes.REQUESTS)
+                    } else if (route != r) {
+                        nav.navigate(if (r == Routes.SEARCH) Routes.search() else r) {
+                            popUpTo(Routes.REQUESTS)
+                            launchSingleTop = true
+                        }
                     }
                 },
                 icon = { Icon(icon, null) },

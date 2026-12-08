@@ -48,6 +48,10 @@ jobs:
           pip install -q -e '.[dev]'
           pytest -q
 
+      - name: App tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest --console=plain
+
       - name: Signing key
         env:
           KEYSTORE_B64: ${{ secrets.CRATE_KEYSTORE_BASE64 }}

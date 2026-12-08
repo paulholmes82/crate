@@ -42,7 +42,7 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
 **APKs are built by GitHub Actions** (`.github/workflows/android.yml`) on every push to `main` that touches the
 app or the server, or by hand from the Actions tab. Each build:
 
-1. runs the server tests,
+1. runs the server tests and the app tests,
 2. builds the release APK,
 3. checks it's signed with the Crate key,
 4. publishes it on the repo's **Releases** page.
@@ -55,7 +55,8 @@ To build locally instead (JDK 17 and the Android SDK):
 
 ```sh
 cd android
-./gradlew assembleRelease   # → app/build/outputs/apk/release/app-release.apk
+./gradlew testDebugUnitTest  # the app on the JVM (Robolectric): navigation between tabs, first launch
+./gradlew assembleRelease    # → app/build/outputs/apk/release/app-release.apk
 ```
 
 Release builds are signed with the key named in `~/.gradle/gradle.properties` (`CRATE_KEYSTORE`,
