@@ -1,0 +1,120 @@
+# Crate
+
+Find an album on your phone, tap **Get**, and it turns up in your music library. Crate searches Soulseek
+(through slskd), checks every file against MusicBrainz, and tries the next source when one fails.
+
+- **`android/`**: the app (Kotlin, Jetpack Compose).
+- **`server/`**: the service that does the work (Python, FastAPI), running in Docker on the Mac Mini next to slskd.
+
+## What happens when you tap Get
+
+1. **Look it up on MusicBrainz.** Crate gets every edition of the release, with tracklists and track lengths. If the
+   release date is in the future it waits, marks the request "Not out yet", and starts on release day.
+2. **Search Soulseek.** It runs several searches, including the album title alone, because the Soulseek server
+   silently blocks some artist names.
+3. **Score every folder found.** A folder scores on track coverage, title match, track lengths, format and the peer
+   (free slot, queue, speed). Bonus tracks lower the score. CD1/CD2 folders are merged.
+4. **Download from the best source, and move on when it fails.** It moves on when a source stays queued (10 min),
+   stalls (3 min) or errors. Abandoned transfers are removed from slskd.
+5. **Check every file.** Each file is checked for length against MusicBrainz and decoded in full to catch truncated
+   files; an AcoustID check is optional. A bad file rules out only that track from that source.
+6. **Fill the gaps.** If 11 of 12 tracks arrived, only the missing track is fetched elsewhere, in the same format.
+7. **Search again later** when a round runs out of sources: after 1 h, 6 h, 1 day, 3 days and 1 week. Peers that
+   already failed are tried last.
+8. **File and tag it.** Files go to `Music/Artist/Album (Year)/Artist - Album - 01 - Title.flac`, tagged with the
+   MusicBrainz IDs, with the cover copied across. The download folder is cleared, and you get an ntfy notification.
+
+If the best match is weak, Crate doesn't guess. It marks the request "Needs you", and you pick a source in the app.
+
+## The app
+
+- **Requests:** everything you've asked for, with live progress, refreshed every few seconds.
+- **Find:** search MusicBrainz. Add a year to narrow it ("hammock 2026"). Then tap **Get**.
+- **Request detail:** what's happening and why. It also has **Search again now**, **Cancel**, and the sources found
+  with **Use this**.
+- **Share to Crate:** share text from another app (a review, a post) to start a search.
+- **Links:** `crate://get?artist=…&album=…` (or `?mbid=<release group>`) requests an album, and
+  `crate://request/<id>` opens one. Crate's ntfy notifications use these.
+- **Settings:** the server address (`http://<mac-mini>:8689`) and token, plus **Check for update**.
+
+### Building and installing
+
+**APKs are built by GitHub Actions** (`.github/workflows/android.yml`) on every push to `main` that touches the
+app or the server, or by hand from the Actions tab. Each build:
+
+1. runs the server tests,
+2. builds the release APK,
+3. checks it's signed with the Crate key,
+4. publishes it on the repo's **Releases** page.
+
+Open the Releases page on the phone and tap the `.apk` to install or update, or use **Settings → Check for
+update** in the app. The version name is in `android/version.txt`; the build number is the Actions run number,
+so every build installs over the last.
+
+To build locally instead (JDK 17 and the Android SDK):
+
+```sh
+cd android
+./gradlew assembleRelease   # → app/build/outputs/apk/release/app-release.apk
+```
+
+Release builds are signed with the key named in `~/.gradle/gradle.properties` (`CRATE_KEYSTORE`,
+`CRATE_KEYSTORE_PASSWORD`, `CRATE_KEY_ALIAS`, `CRATE_KEY_PASSWORD`). Without them you get an unsigned APK.
+**Back up the keystore file and its passwords**: an update signed with a different key won't install over the app.
+GitHub Actions gets the same key from the repo secrets `CRATE_KEYSTORE_BASE64`, `CRATE_KEYSTORE_PASSWORD` and
+`CRATE_KEY_PASSWORD`. Builds are 64-bit ARM only.
+
+## The server
+
+On the Mac Mini, this repo is checked out at `~/docker/crate`. The service is in the main
+`~/docker/docker-compose.yml`, so it shares slskd's network and API key. `docker-compose.service.yml` has the block
+to paste in.
+
+```sh
+cp server/.env.example .env   # in ~/docker/crate: token, ntfy topic, public URL
+cd ~/docker && docker compose up -d --build crate
+curl http://localhost:8689/health
+```
+
+Two folders matter:
+
+- `/downloads` must be **the host folder slskd downloads into**.
+- `/music` is your library.
+
+Every setting is an environment variable (`CRATE_…`); see `server/.env.example` and `server/crate_server/config.py`.
+Scoring is in `server/crate_server/matching.py` (`score_folder`). It is pure code, covered by tests.
+
+```sh
+cd server
+python -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest   # simulates peers that stay queued, stall, lack tracks or send corrupt files
+```
+
+### Requesting without the app
+
+An ntfy action button that queues an album in one tap:
+
+```
+Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&token=TOKEN, method=GET
+```
+
+### API
+
+| Method | Path | |
+|---|---|---|
+| GET | `/search?q=` | Albums from MusicBrainz |
+| POST | `/requests` | New request: `{artist, album}` or `{release_group_mbid}`. Returns the open request if there is one already |
+| GET | `/add?artist=&album=&mbid=` | The same, as a link |
+| GET | `/requests` | List with progress |
+| GET | `/requests/{id}` | Detail: ranked sources, downloads, event log |
+| POST | `/requests/{id}/retry` | Search again now |
+| POST | `/requests/{id}/candidates/{cid}/pick` | Use this source |
+| DELETE | `/requests/{id}` | Cancel |
+
+Send the token as `Authorization: Bearer <token>` or `?token=`.
+
+### Soulseek settings that matter most
+
+- **Forward slskd's listen port** (50300) on the router. Without it, a transfer fails whenever the other person
+  hasn't opened theirs either.
+- **Share a folder of music.** Many users block or deprioritise people who share nothing.

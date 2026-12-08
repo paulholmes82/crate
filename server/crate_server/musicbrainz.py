@@ -1,0 +1,130 @@
+"""MusicBrainz lookups: find the release group, then every release's tracklist."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+
+import httpx
+
+from .matching import Release, Track, norm, title_sim
+
+_LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
+
+
+def _lucene_escape(text: str) -> str:
+    return _LUCENE_SPECIAL.sub(r"\\\1", text)
+
+NON_AUDIO_MEDIA = {"DVD", "DVD-Video", "Blu-ray", "VHS", "Data CD"}
+
+
+class MusicBrainz:
+    def __init__(self, base_url: str, contact: str, client: httpx.AsyncClient | None = None):
+        self.base = base_url.rstrip("/")
+        self.http = client or httpx.AsyncClient(timeout=30, headers={
+            "User-Agent": f"crate-server/0.1 ( {contact} )", "Accept": "application/json"})
+        self._lock = asyncio.Lock()
+        self._last = 0.0
+
+    async def _get(self, path: str, params: dict) -> dict:
+        async with self._lock:  # MusicBrainz allows ~1 request/second
+            wait = 1.1 - (time.monotonic() - self._last)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            for attempt in range(5):
+                r = await self.http.get(self.base + path, params={**params, "fmt": "json"})
+                self._last = time.monotonic()
+                if r.status_code in (429, 502, 503):  # busy or rate limited: back off and retry
+                    await asyncio.sleep(min(2 ** (attempt + 1), 10))
+                    continue
+                r.raise_for_status()
+                return r.json()
+            r.raise_for_status()
+            return {}
+
+    async def find_release_group(self, artist: str, album: str) -> dict | None:
+        q = f'releasegroup:"{album}" AND artist:"{artist}"'
+        data = await self._get("/release-group", {"query": q, "limit": 10})
+        best, best_score = None, 0.0
+        for rg in data.get("release-groups", []):
+            credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
+            s = 0.6 * title_sim(album, rg["title"]) + 0.4 * title_sim(artist, credit)
+            s += min(int(rg.get("score", 0)), 100) / 1000  # small tie-breaker from MB's own score
+            if s > best_score:
+                best, best_score = {"id": rg["id"], "title": rg["title"], "artist": credit,
+                                    "type": rg.get("primary-type"),
+                                    "date": rg.get("first-release-date") or ""}, s
+        return best if best_score >= 0.75 else None
+
+    async def search(self, text: str, limit: int = 25) -> list[dict]:
+        """Album search for the app.
+
+        "hammock" lists Hammock's own releases, newest first, before anything else
+        named Hammock. A 4-digit year in the text ("hammock 2026") filters by year.
+        """
+        words = text.split()
+        years = [w for w in words if re.fullmatch(r"(19|20)\d\d", w)]
+        rest = " ".join(w for w in words if w not in years) or text
+        year_q = f" AND firstreleasedate:[{years[0]} TO {years[0]}-12-31]" if years else ""
+        esc = _lucene_escape(rest)
+
+        by_artist = await self._get("/release-group", {"query": f'artist:"{esc}"{year_q}', "limit": 100})
+        exact = [rg for rg in by_artist.get("release-groups", [])
+                 if any(norm(c.get("name", "")) == norm(rest) or norm(c.get("artist", {}).get("name", "")) == norm(rest)
+                        for c in rg.get("artist-credit", []))]
+        exact.sort(key=lambda rg: rg.get("first-release-date") or "", reverse=True)
+
+        general = await self._get("/release-group", {"query": f"({esc}){year_q}", "limit": limit})
+        seen, out = set(), []
+        for rg in exact + general.get("release-groups", []):
+            if rg["id"] in seen:
+                continue
+            seen.add(rg["id"])
+            credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
+            out.append({
+                "id": rg["id"],
+                "title": rg["title"],
+                "artist": credit,
+                "year": (rg.get("first-release-date") or "")[:4] or None,
+                "type": " + ".join(filter(None, [rg.get("primary-type")] + rg.get("secondary-types", []))) or None,
+                "cover_url": f"https://coverartarchive.org/release-group/{rg['id']}/front-250",
+            })
+        return out[:60]
+
+    async def release_group(self, rg_id: str) -> dict:
+        rg = await self._get(f"/release-group/{rg_id}", {"inc": "artist-credits"})
+        credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
+        return {"id": rg["id"], "title": rg["title"], "artist": credit, "type": rg.get("primary-type"),
+                "date": rg.get("first-release-date") or ""}
+
+    async def releases(self, rg_id: str, artist: str) -> list[Release]:
+        data = await self._get("/release", {"release-group": rg_id, "inc": "recordings+media", "limit": 100})
+        out = []
+        rels = data.get("releases", [])
+        # Official releases first, then the earliest
+        rels.sort(key=lambda r: (r.get("status") != "Official", r.get("date") or "9999"))
+        for r in rels:
+            tracks, pos = [], 0
+            for m in r.get("media", []):
+                if m.get("format") in NON_AUDIO_MEDIA:
+                    continue
+                for t in m.get("tracks", []):
+                    pos += 1
+                    rec = t.get("recording") or {}
+                    try:
+                        num = int(t.get("number") or t.get("position"))
+                    except (TypeError, ValueError):
+                        num = int(t.get("position") or pos)
+                    tracks.append(Track(pos=pos, disc=int(m.get("position") or 1), number=num,
+                                        title=t.get("title") or rec.get("title", ""),
+                                        length_ms=t.get("length") or rec.get("length"),
+                                        recording_id=rec.get("id")))
+            if tracks:
+                out.append(Release(id=r["id"], title=r["title"], artist=artist,
+                                   date=r.get("date", ""), country=r.get("country", "") or "", tracks=tracks))
+        return out
+
+    async def close(self) -> None:
+        await self.http.aclose()
+

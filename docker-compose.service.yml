@@ -1,0 +1,22 @@
+# Paste this service into ~/docker/docker-compose.yml (next to slskd), then:
+#   docker compose up -d --build crate
+# It lives in the main compose file so it shares slskd's network and its API key
+# (${SLSKD_API_KEY} from ~/docker/.env) without copying the key anywhere.
+  crate:
+    build: ./crate/server
+    container_name: crate
+    restart: unless-stopped
+    ports:
+      - "8689:8689"
+    env_file: ./crate/.env
+    environment:
+      - CRATE_SLSKD_URL=http://slskd:5030
+      - CRATE_SLSKD_API_KEY=${SLSKD_API_KEY}
+    volumes:
+      - ./crate/data:/data
+      # The same host folder slskd downloads into (slskd sees it as /lacie/slskd)
+      - /Volumes/LaCie/Downloads/slskd:/downloads
+      # Finished albums: Artist/Album (Year)/Artist - Album - 01 - Title.flac
+      - /Volumes/LaCie/Music:/music
+    depends_on:
+      - slskd

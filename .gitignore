@@ -1,0 +1,18 @@
+.DS_Store
+.env
+*.jks
+*.keystore
+# server
+server/.venv/
+server/data/
+server/*.egg-info/
+__pycache__/
+*.pyc
+.pytest_cache/
+# android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+.idea/
+*.iml

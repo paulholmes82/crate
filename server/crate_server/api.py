@@ -1,0 +1,168 @@
+"""REST API: what ntfy links, scripts and (later) the Android app talk to."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
+
+from . import db as D
+from .config import Settings
+from .musicbrainz import MusicBrainz
+from .notify import Notifier
+from .slskd import Slskd
+from .verify import Verifier
+from .worker import Worker
+
+log = logging.getLogger(__name__)
+
+
+class NewRequest(BaseModel):
+    artist: str = ""
+    album: str = ""
+    release_group_mbid: str | None = None
+
+
+def job_summary(db: D.DB, row) -> dict:
+    j = {k: row[k] for k in row.keys() if k != "releases_json"}
+    total = None
+    if row["release_id"] and row["releases_json"]:
+        rel = next((r for r in json.loads(row["releases_json"]) if r["id"] == row["release_id"]), None)
+        total = len(rel["tracks"]) if rel else None
+    j["tracks_total"] = total
+    j["tracks_done"] = len(db.downloads(row["id"], status="done"))
+    j["tracks_downloading"] = len(db.downloads(row["id"], status="active"))
+    j["cover_url"] = (f"https://coverartarchive.org/release-group/{row['rg_mbid']}/front-250"
+                      if row["rg_mbid"] else None)
+    return j
+
+
+def create_app(settings: Settings | None = None, worker: Worker | None = None, start_worker: bool = True) -> FastAPI:
+    s = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        nonlocal worker
+        if worker is None:
+            worker = Worker(s, D.DB(s.db_path), Slskd(s.slskd_url, s.slskd_api_key),
+                            MusicBrainz(s.musicbrainz_url, s.contact),
+                            Notifier(s.ntfy_url, s.ntfy_topic, s.ntfy_token),
+                            Verifier(s.duration_tolerance_s, s.acoustid_key))
+        app.state.worker = worker
+        task = asyncio.create_task(worker.run_forever()) if start_worker else None
+        yield
+        if task:
+            task.cancel()
+
+    app = FastAPI(title="crate", lifespan=lifespan)
+
+    def auth(request: Request) -> None:
+        if not s.api_token:
+            return
+        header = request.headers.get("authorization", "")
+        if header == f"Bearer {s.api_token}" or request.query_params.get("token") == s.api_token:
+            return
+        raise HTTPException(401, "bad or missing token")
+
+    def W(request: Request) -> Worker:
+        return request.app.state.worker
+
+    def get_job(w: Worker, job_id: int):
+        row = w.db.job(job_id)
+        if not row:
+            raise HTTPException(404, "no such request")
+        return row
+
+    def create(w: Worker, req: NewRequest) -> tuple[dict, bool]:
+        if not req.release_group_mbid and not (req.artist and req.album):
+            raise HTTPException(422, "give artist and album, or release_group_mbid")
+        existing = w.db.find_open_job(req.artist, req.album) if req.artist else None
+        if existing:
+            return job_summary(w.db, existing), False
+        jid = w.db.create_job(req.artist or "?", req.album or "?", req.release_group_mbid)
+        return job_summary(w.db, w.db.job(jid)), True
+
+    @app.get("/health")
+    def health():
+        return {"ok": True}
+
+    @app.get("/search", dependencies=[Depends(auth)])
+    async def search(q: str, w: Worker = Depends(W)):
+        """Albums on MusicBrainz matching free text, for the app's search screen."""
+        q = q.strip()
+        if len(q) < 2:
+            return []
+        return await w.mb.search(q)
+
+    @app.post("/requests", dependencies=[Depends(auth)], status_code=201)
+    def new_request(req: NewRequest, w: Worker = Depends(W)):
+        job, _ = create(w, req)
+        return job
+
+    @app.get("/add", dependencies=[Depends(auth)], response_class=PlainTextResponse)
+    def add_via_link(artist: str = "", album: str = "", mbid: str | None = None, w: Worker = Depends(W)):
+        """For a tap-to-request link in an ntfy notification or a browser bookmark."""
+        job, created = create(w, NewRequest(artist=artist, album=album, release_group_mbid=mbid))
+        return f"{'Queued' if created else 'Already requested'}: {job['artist']} – {job['album']} (#{job['id']})"
+
+    @app.get("/requests", dependencies=[Depends(auth)])
+    def list_requests(status: str | None = None, w: Worker = Depends(W)):
+        return [job_summary(w.db, r) for r in w.db.jobs(status)]
+
+    @app.get("/requests/{job_id}", dependencies=[Depends(auth)])
+    def request_detail(job_id: int, w: Worker = Depends(W)):
+        row = get_job(w, job_id)
+        cands = [{k: c[k] for k in c.keys() if k != "files_json"}
+                 | {"breakdown": json.loads(c["breakdown_json"]), "file_count": len(json.loads(c["files_json"]))}
+                 for c in w.db.candidates(job_id, row["round"])]
+        for c in cands:
+            c.pop("breakdown_json")
+        return {
+            **job_summary(w.db, row),
+            "candidates": cands,
+            "downloads": [dict(d) for d in w.db.downloads(job_id)],
+            "events": [dict(e) for e in w.db.events(job_id)],
+        }
+
+    @app.post("/requests/{job_id}/retry", dependencies=[Depends(auth)])
+    def retry(job_id: int, w: Worker = Depends(W)):
+        row = get_job(w, job_id)
+        if row["status"] in (D.DOWNLOADING, D.RESOLVING, D.SEARCHING, D.NOT_RELEASED):
+            raise HTTPException(409, f"already {row['status']}")
+        w.db.update_job(job_id, status=D.QUEUED, next_attempt_at=None, reason=None,
+                        round=row["round"] + (1 if row["status"] != D.QUEUED else 0))
+        w.db.log(job_id, "retry requested")
+        return job_summary(w.db, w.db.job(job_id))
+
+    @app.post("/requests/{job_id}/candidates/{cid}/pick", dependencies=[Depends(auth)])
+    async def pick(job_id: int, cid: int, w: Worker = Depends(W)):
+        get_job(w, job_id)
+        c = w.db.candidate(cid)
+        if not c or c["job_id"] != job_id:
+            raise HTTPException(404, "no such candidate")
+        await w.pick(job_id, cid)
+        return job_summary(w.db, w.db.job(job_id))
+
+    @app.delete("/requests/{job_id}", dependencies=[Depends(auth)])
+    async def cancel(job_id: int, w: Worker = Depends(W)):
+        get_job(w, job_id)
+        await w.cancel(job_id)
+        return job_summary(w.db, w.db.job(job_id))
+
+    return app
+
+
+def main() -> None:
+    import uvicorn
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    s = Settings()
+    uvicorn.run(create_app(s), host="0.0.0.0", port=s.port)
+
+
+if __name__ == "__main__":
+    main()

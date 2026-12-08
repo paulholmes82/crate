@@ -1,0 +1,63 @@
+"""Settings, read from environment variables prefixed CRATE_ (or a .env file)."""
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="CRATE_", env_file=".env", extra="ignore")
+
+    # slskd
+    slskd_url: str = "http://slskd:5030"
+    slskd_api_key: str = ""
+    # slskd's downloads folder, as mounted inside THIS container
+    slskd_download_dir: str = "/downloads"
+
+    # Your music library: finished albums go to <library>/<Artist>/<Album (Year)>/
+    import_dir: str = "/music"
+
+    db_path: str = "/data/crate.db"
+    port: int = 8689
+
+    # Protects the API. Send as "Authorization: Bearer <token>" or ?token=<token>
+    api_token: str = ""
+    # URL this service is reachable at from your phone (used in notification links)
+    public_url: str = "http://localhost:8689"
+
+    # ntfy (leave ntfy_url empty to disable)
+    ntfy_url: str = ""
+    ntfy_topic: str = "crate"
+    ntfy_token: str = ""
+
+    # MusicBrainz asks for a contact (email or URL) in the User-Agent
+    musicbrainz_url: str = "https://musicbrainz.org/ws/2"
+    contact: str = "https://github.com/paulholmes82/crate"
+
+    # Optional AcoustID fingerprint check (needs fpcalc; free key from acoustid.org)
+    acoustid_key: str = ""
+
+    # Accepted formats, best first. Anything else is ignored.
+    formats: str = "flac,mp3"
+    min_mp3_bitrate: int = 256
+
+    search_timeout_s: int = 45
+    # Give up on a source if nothing has started arriving after this long
+    queue_timeout_min: float = 10
+    # Give up on a source if a started download makes no progress for this long
+    stall_timeout_min: float = 3
+    # Sources to try per round before scheduling a retry
+    max_sources_per_round: int = 6
+    # Below this match score, ask you to pick instead of downloading automatically
+    auto_accept_score: float = 0.70
+    # Hours to wait before each new round of searching (then give up)
+    retry_schedule_hours: str = "1,6,24,72,168"
+    # Allowed track length difference (seconds) vs MusicBrainz
+    duration_tolerance_s: float = 7
+    poll_interval_s: float = 5
+
+    @property
+    def format_prefs(self) -> list[str]:
+        return [f.strip().lower().lstrip(".") for f in self.formats.split(",") if f.strip()]
+
+    @property
+    def retry_hours(self) -> list[float]:
+        return [float(h) for h in self.retry_schedule_hours.split(",") if h.strip()]
