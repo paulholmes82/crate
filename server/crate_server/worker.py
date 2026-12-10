@@ -57,6 +57,7 @@ class Worker:
         self.picks = None    # set by the API: the newsletter's weekly picks
         self.catalogs = None  # set by the API: Deezer, Apple Music and Discogs, for albums MusicBrainz lacks
         self._last_recheck = 0.0
+        self._backoff: dict[int, tuple[float, int]] = {}  # job id -> (skip until, errors in a row)
 
     # ------------------------------------------------------------------ loop
     def recover(self) -> None:
@@ -86,12 +87,20 @@ class Worker:
         for job in self.db.jobs(D.DOWNLOADING):
             await self._guarded(job["id"], self.poll)
 
+    ERROR_BACKOFF_S = (60, 300, 900)  # after 1, 2, 3+ errors in a row
+
     async def _guarded(self, job_id: int, fn, retry_in: float | None = None) -> None:
+        until, _ = self._backoff.get(job_id, (0, 0))
+        if self.clock() < until:
+            return  # it went wrong just now: don't hammer it (or the log) every few seconds
         try:
             await fn(job_id)
+            self._backoff.pop(job_id, None)
         except Exception as e:
             log.exception("job %s failed in %s", job_id, fn.__name__)
             self.db.log(job_id, f"error: {e}")
+            n = self._backoff.get(job_id, (0, 0))[1] + 1
+            self._backoff[job_id] = (self.clock() + self.ERROR_BACKOFF_S[min(n, 3) - 1], n)
             if retry_in is not None:  # e.g. MusicBrainz or slskd briefly unreachable
                 self.db.update_job(job_id, status=D.QUEUED, next_attempt_at=self.clock() + retry_in)
 
@@ -387,7 +396,7 @@ class Worker:
         d = self.db.download(did)
         job = self.db.job(job_id)
         track = self._release(job, job["release_id"]).track(d["track_pos"])
-        path = self.locate(d["filename"], d["size"])
+        path = await asyncio.to_thread(self.locate, d["filename"], d["size"])
         if not path:
             self.db.update_download(did, status="failed", reason="finished but not found on disk")
             return await self.fail_source(job_id, d["candidate_id"],
@@ -400,7 +409,7 @@ class Worker:
         # so let them keep coming. Another source fills this track afterwards.
         self.db.update_download(did, status="failed", reason=why)
         try:
-            os.remove(path)
+            await asyncio.to_thread(os.remove, path)
         except OSError:
             pass
         c = self.db.candidate(d["candidate_id"])
@@ -433,27 +442,33 @@ class Worker:
     # ------------------------------------------------------------------ hand-off
     async def finish(self, job_id: int) -> None:
         """Tag, name and file the album like the rest of the library:
-        <library>/<Artist>/<Album (Year)>/<Artist - Album - 01 - Title.flac>"""
+        <library>/<Artist>/<Album (Year)>/<Artist - Album - 01 - Title.flac>
+        The file work runs in a thread: if the drive is slow or freezes, only this album waits, not the app."""
         job = self.db.job(job_id)
         release = self._release(job, job["release_id"])
         year = (release.date or "")[:4]
         artist, album = job["artist"], job["album"]
         dest = Path(self.s.import_dir) / _safe(artist) / _safe(f"{album} ({year})" if year else album)
-        dest.mkdir(parents=True, exist_ok=True)
         discs = len({t.disc for t in release.tracks})
-        sources: set[Path] = set()
+        plan = []
         for d in self.db.downloads(job_id, status="done"):
             t = release.track(d["track_pos"])
             src = Path(d["local_path"])
-            sources.add(src.parent)
             number = f"{t.disc}-{t.number:02d}" if discs > 1 else f"{t.number:02d}"
-            target = dest / _safe(f"{artist} - {album} - {number} - {t.title}{src.suffix.lower()}")
-            if target.exists():
-                target.unlink()  # a retry replacing its own earlier copy
-            shutil.move(str(src), target)
-            tag_file(str(target), release, t, job["rg_mbid"], len(release.tracks), discs)
-            self.db.update_download(d["id"], local_path=str(target))
-        self._carry_cover_and_tidy(sources, dest)
+            plan.append((d["id"], src, dest / _safe(f"{artist} - {album} - {number} - {t.title}{src.suffix.lower()}"), t))
+
+        missing = await asyncio.to_thread(self._missing, plan)
+        if missing:
+            for did in missing:
+                self.db.update_download(did, status="failed", reason="the downloaded file disappeared before filing")
+            self.db.log(job_id, f"{len(missing)} downloaded file(s) disappeared before they could be filed; "
+                                f"getting them again")
+            return await self.next_source(job_id)
+
+        filed = await asyncio.to_thread(self._file, plan, dest, release, job["rg_mbid"], discs)
+        for did, target in filed:
+            self.db.update_download(did, local_path=str(target))
+        await asyncio.to_thread(self._carry_cover_and_tidy, {src.parent for _, src, _, _ in plan}, dest)
         if self.library:
             try:
                 await self.library.index_folder(dest)
@@ -465,6 +480,28 @@ class Worker:
                                  f"{len(release.tracks)} tracks checked, tagged and in your library.",
                                  tags=["white_check_mark"], click=self._link(job_id), priority=2,
                                  kind="imported", job=self.db.job(job_id))
+
+    def _missing(self, plan) -> list[int]:
+        """Downloads whose file is gone (and wasn't already filed). Raises if the downloads folder itself is
+        unavailable, so an unmounted drive never counts as every file having vanished."""
+        if not Path(self.s.slskd_download_dir).is_dir():
+            raise RuntimeError(f"the downloads folder {self.s.slskd_download_dir} isn't available "
+                               f"(is the drive mounted?)")
+        return [did for did, src, target, _ in plan if not src.is_file() and not target.is_file()]
+
+    @staticmethod
+    def _file(plan, dest: Path, release, rg_mbid, discs: int) -> list[tuple[int, Path]]:
+        dest.mkdir(parents=True, exist_ok=True)
+        filed = []
+        for did, src, target, t in plan:
+            if src.is_file():
+                if target.exists():
+                    target.unlink()  # a retry replacing its own earlier copy
+                shutil.move(str(src), target)
+            # else: filed already, by an earlier attempt that stopped part-way
+            tag_file(str(target), release, t, rg_mbid, len(release.tracks), discs)
+            filed.append((did, target))
+        return filed
 
     def _carry_cover_and_tidy(self, sources: set[Path], dest: Path) -> None:
         """Bring cover art along, then remove download folders that are now empty
