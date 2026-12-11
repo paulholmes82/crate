@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import urllib.parse
 
 import httpx
 from contextlib import asynccontextmanager
@@ -268,9 +269,32 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         picks = [p.model_dump() for p in body.picks if p.artist.strip() and p.album.strip()]
         if len(picks) > 100:
             raise HTTPException(422, "at most 100 picks a week")
-        n = w.picks.add_week(body.week, picks, body.title.strip() or "Music Picks")
+        title = body.title.strip() or "Music Picks"
+        is_new = not any(i["week"] == body.week and i["title"] == title for i in w.picks.issues())
+        n = w.picks.add_week(body.week, picks, title)
         w.picks.nudge()  # its loop looks up the ones sent without a MusicBrainz ID
-        return {"week": body.week, "picks": n}
+        notified = await notify_issue(w, body.week, title, picks) if is_new else False
+        return {"week": body.week, "picks": n, "notified": notified}
+
+    async def notify_issue(w: Worker, week: str, title: str, picks: list[dict]) -> bool:
+        """The phone notification for a newsletter issue (it used to send its own through ntfy). Once per issue:
+        a re-sent issue replaces the list quietly. A week with nothing still says so, so you know it ran."""
+        if not w.notifier:
+            return False
+        link = f"crate://picks?week={week}&title={urllib.parse.quote(title)}"
+        if picks:
+            n = len(picks)
+            body = ", ".join(f"{p['artist']} – {p['album']}" for p in picks[:6]) + (f" and {n - 6} more" if n > 6 else "")
+            head = f"{title}: {n} {'pick' if n == 1 else 'picks'}"
+        else:
+            head, body = f"{title}: a quiet week", "Nothing new worth flagging this time."
+        try:
+            where = await w.notifier.send(head, body, tags=["sparkles"], click=link, kind="new_picks",
+                                          extra={"url": link})
+        except Exception:
+            log.exception("couldn't send the notification for %s %s", title, week)
+            return False
+        return where != "nowhere"
 
     def pick_out(w: Worker, rows: list[dict]) -> list[dict]:
         marks = annotate([{"id": p["rg_mbid"], "artist": p["artist"], "title": p["album"]} for p in rows],

@@ -46,7 +46,7 @@ def test_a_week_of_picks_round_trips_and_missing_ids_are_looked_up():
     s, w, h = app()
     with TestClient(create_app(s, worker=w, start_worker=False)) as c:
         assert c.post("/picks", json=WEEK).status_code == 401
-        assert c.post("/picks", json=WEEK, headers=h).json() == {"week": "2026-12-04", "picks": 3}
+        assert c.post("/picks", json=WEEK, headers=h).json() == {"week": "2026-12-04", "picks": 3, "notified": False}
         # the background lookup runs inside the app's loop; give it a moment
         for _ in range(50):
             if len(w.mb.asked) == 2:
@@ -186,3 +186,30 @@ def test_an_old_database_is_migrated_to_date_and_name_issues():
     p.add_week("2026-12-04", [{"artist": "A", "album": "B"}], "AOTY Picks")  # allowed now
     assert len(p.issues()) == 2
     Picks(db)  # and migrating twice is harmless
+
+
+class Notes:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, title, message, tags=None, click=None, priority=3, *, kind=None, job=None, extra=None):
+        self.sent.append((title, message, click, kind, (extra or {}).get("url")))
+        return "push"
+
+
+def test_a_new_issue_notifies_once_and_opens_that_issue():
+    s, w, h = app()
+    w.notifier = Notes()
+    with TestClient(create_app(s, worker=w, start_worker=False)) as c:
+        r = c.post("/picks", json={**WEEK, "title": "AOTY Picks"}, headers=h).json()
+        assert r["notified"] is True and r["picks"] == 3
+        title, message, click, kind, url = w.notifier.sent[0]
+        assert title == "AOTY Picks: 3 picks" and kind == "new_picks"
+        assert message.startswith("Hammock – A Moonrise Was the Second Coming, Shane Butler – Heavy Debt")
+        assert click == url == "crate://picks?week=2026-12-04&title=AOTY%20Picks"
+        # sending the same issue again (a re-run) replaces it quietly
+        assert c.post("/picks", json={**WEEK, "title": "AOTY Picks"}, headers=h).json()["notified"] is False
+        assert len(w.notifier.sent) == 1
+        # a quiet week still says the job ran
+        assert c.post("/picks", json={"week": "2026-12-11", "picks": []}, headers=h).json()["notified"] is True
+        assert w.notifier.sent[1][:2] == ("Music Picks: a quiet week", "Nothing new worth flagging this time.")

@@ -50,8 +50,8 @@ If the best match is weak, Crate doesn't guess. It marks the request "Needs you"
   blurb, a link to the review and **Get** (or In library / where the request is at). Chips switch between issues
   (each week's newsletter, AOTY Picks, From your artists). **Get all** requests everything in an issue you don't have;
   **Not interested** hides a pick for good (with Undo). The tab shows a badge when an issue arrives you haven't
-  opened. The newsletter sends its picks to Crate (`POST /picks`) and its ntfy push opens this tab
-  (`crate://picks?week=YYYY-MM-DD&title=…`). Picks sent without a MusicBrainz ID are looked up by the server.
+  opened. The newsletter sends its picks to Crate (`POST /picks`), and Crate sends a **New picks**
+  notification for each new issue (once; a quiet week says so) that opens it (`crate://picks?week=YYYY-MM-DD&title=…`). Picks sent without a MusicBrainz ID are looked up by the server.
 - **From your artists:** once a week the server looks up every artist in your library on MusicBrainz and finds their
   albums and EPs from the last six weeks and the next six months. Anything you don't have, haven't asked for and
   haven't hidden arrives in Picks as a **From your artists** issue, with a **New picks** notification. Artists are
