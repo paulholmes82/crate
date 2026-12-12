@@ -207,6 +207,9 @@ data class PicksWeek(
 )
 
 @Serializable
+data class PlexLink(val enabled: Boolean = false, val url: String? = null)
+
+@Serializable
 data class LibraryStatus(
     val albums: Int = 0,
     @SerialName("last_scan_at") val lastScanAt: Double? = null,
@@ -490,6 +493,9 @@ class Api(private val prefs: Prefs) {
     suspend fun watchStatus(): WatchStatus = get("watch")
     suspend fun checkNewReleases(): WatchStatus = post("watch/run")
     suspend fun libraryStatus(): LibraryStatus = get("library/status")
+    /** The album's link in Plex/Plexamp, or null if Plex isn't set up on the server or doesn't have it. */
+    suspend fun plexLink(artist: String, album: String): String? =
+        get<PlexLink>("plex", mapOf("artist" to artist, "album" to album)).url
     suspend fun album(id: String): AlbumDetail = get("albums/$id")
     suspend fun albumByName(artist: String, album: String): AlbumDetail =
         get("albums", mapOf("artist" to artist, "album" to album))

@@ -49,6 +49,14 @@ class Settings(BaseSettings):
     watch_every_days: float = 7
     watch_types: str = "album,ep"
 
+    # Plex (optional): scan each album as soon as it's filed, and offer "Play in Plexamp". Make a token for Crate
+    # yourself (see the README). plex_music_dir is the library folder as Plex sees it (Crate sees it as import_dir).
+    # plexamp_link: the link the app opens, with {machine}, {key}, {guid}, {guid_id} or {guid_q}; empty = Plex web.
+    plex_url: str = ""             # e.g. http://host.docker.internal:32400
+    plex_token: str = ""
+    plex_music_dir: str = "/Volumes/LaCie/Music"
+    plexamp_link: str = ""
+
     # Optional AcoustID fingerprint check (needs fpcalc; free key from acoustid.org)
     acoustid_key: str = ""
 

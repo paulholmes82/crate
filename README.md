@@ -142,6 +142,28 @@ python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest   # simulates peers that stay queued, stall, lack tracks or send corrupt files
 ```
 
+### Plex and Plexamp (optional)
+
+With Plex set up, Crate asks Plex to scan each album's folder the moment it's filed, so it's in Plexamp within
+seconds instead of at Plex's next scan. Albums in your library get a **Play in Plexamp** button in the app.
+
+1. Get a Plex token: in Plex Web, open any album, choose ⋯ → **Get Info** → **View XML**, and copy the value of
+   `X-Plex-Token` from the address bar.
+2. Add to `~/docker/crate/.env`:
+
+   ```sh
+   CRATE_PLEX_URL=http://host.docker.internal:32400
+   CRATE_PLEX_TOKEN=<the token>
+   ```
+
+3. `cd ~/docker && docker compose up -d crate`
+
+Crate sees the library as `/music`; Plex sees it as `/Volumes/LaCie/Music` (`CRATE_PLEX_MUSIC_DIR`, if yours
+differs). By default the button opens the album in Plex's web player. To open it in Plexamp, set
+`CRATE_PLEXAMP_LINK` to a template built from a link Plexamp's own Share gives you. It takes `{machine}` (the
+server), `{key}` (the album's rating key), `{guid}`, `{guid_id}` (the part after `plex://album/`) and `{guid_q}`
+(the guid, URL-encoded).
+
 ### Away from home (Cloudflare)
 
 This uses the same pattern as Reads and The Long Run.
@@ -193,6 +215,7 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | GET | `/picks/issues` | Just the issues, newest first |
 | POST | `/picks/get?week=&title=` | Get all: requests every pick in the issue you don't have or haven't asked for |
 | POST | `/picks/{id}/hide` | Not interested (`?hidden=false` undoes it). Hidden picks are never suggested again |
+| GET | `/plex?artist=&album=` | `{enabled, url}`: the album's Plex/Plexamp link, or null if Plex isn't set up or doesn't have it |
 | GET | `/watch` | The new-release check: last run, how many it found, progress while it runs |
 | POST | `/watch/run` | Check your artists for new releases now |
 

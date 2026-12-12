@@ -21,6 +21,7 @@ from .catalog import Catalogs
 from .config import Settings
 from .library import Library, key as name_key
 from .picks import WEEK, Picks
+from .plex import Plex
 from .watch import Watcher
 from .musicbrainz import MusicBrainz
 from .notify import Devices, Notifier
@@ -120,6 +121,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.picks = Picks(worker.db)
         if getattr(worker, "catalogs", None) is None:
             worker.catalogs = Catalogs.default(s.discogs_token, s.itunes_country)
+        if getattr(worker, "plex", None) is None:
+            worker.plex = Plex(s.plex_url, s.plex_token, s.import_dir, s.plex_music_dir, s.plexamp_link)
         if getattr(worker, "albums", None) is None:
             worker.albums = Albums(worker.db, worker.mb, worker.catalogs)
         if getattr(worker, "watcher", None) is None:
@@ -360,6 +363,15 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         """Checks your artists for new releases now, in the background."""
         w.watcher.start()
         return {**w.watcher.status(), "enabled": s.watch_enabled}
+
+    @app.get("/plex", dependencies=[Depends(auth)])
+    async def plex_album(artist: str, album: str, w: Worker = Depends(W)):
+        """Where to play an album: {"enabled", "url"}. url is null if Plex isn't set up or doesn't have it yet."""
+        p = getattr(w, "plex", None)
+        if not p or not p.enabled:
+            return {"enabled": False, "url": None}
+        found = await p.find_album(artist.strip(), album.strip())
+        return {"enabled": True, "url": found["url"] if found else None}
 
     @app.get("/library/status", dependencies=[Depends(auth)])
     def library_status(w: Worker = Depends(W)):

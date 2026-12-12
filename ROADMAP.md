@@ -12,7 +12,10 @@ Releases page → Settings → Check for update).
 | **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | **Done** (app 0.6.0; both newsletter prompts send their picks) |
 | **0.7** | Album pages, and albums MusicBrainz doesn't have | Nothing (a Discogs token is optional) | **Done** (app 0.7.0) |
 | **0.8** | New releases from your artists, and Picks polish | Nothing | **Done** (app 0.8.0) |
+| **0.8.1** | Plex: scan on import, Play in Plexamp | A Plex token in Crate's `.env` | Built, waiting for the token |
 | **0.9** | Artist pages and library upgrades | Nothing | |
+| **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
+| **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
 
 ## 0.2: Look and feel (done)
 
@@ -141,12 +144,36 @@ newsletters sent on the same date would share one.
 - **Library upgrades.** The library scan also finds albums you only have as MP3 (offering the FLAC) and albums missing
   tracks compared with MusicBrainz (offering to fill the gaps, reusing the per-track fetching).
 
+## 0.8.1: Plex and Plexamp
+
+- **Scan on import.** After filing an album, Crate asks Plex to scan just that folder
+  (`/library/sections/{id}/refresh?path=`). Plex already watches the folder and scans every 15 minutes, so this
+  mostly saves the wait when the drive's change events are missed.
+- **Play in Plexamp** on album pages and finished requests, once Plex has the album. Plexamp's links aren't
+  documented, so the link is a template (`CRATE_PLEXAMP_LINK`), built from a link Plexamp's Share gives. Until
+  then it opens Plex's web player.
+- Server options: `CRATE_PLEX_URL`, `CRATE_PLEX_TOKEN`, `CRATE_PLEX_MUSIC_DIR`, `CRATE_PLEXAMP_LINK`.
+
+## 0.10: Smarter suggestions and buying
+
+- **Suggestions weighted by what you play.** The weekly artist check ranks new releases by your ListenBrainz (or
+  Plex) play counts, and Picks gains "Because you play X" from similar artists.
+- **Buy on Bandcamp** next to Get on album pages and picks, for the artists you want to support.
+- **Search fallback:** when MusicBrainz is busy or doesn't know an album, search Deezer and Apple Music instead of
+  showing an error.
+
+## 0.11: Extras on import and artist pages
+
+- **Lyrics on import:** hand each filed album to the fetch-lyrics service.
+- **Lidarr overlap:** mark albums Lidarr already monitors, so the two don't fetch the same thing.
+- **Tour dates on artist pages** from the tour-alerts service.
+- **Status card in Settings:** slskd connected, the LaCie responding, free space, Plex reachable (replaces the
+  "Server health" backlog item).
+
 ## Backlog
 
 - **Back up Crate's database** (`crate.db`: requests, picks, phones, library index) in the nightly backup. Needs
   Paul's OK, as it changes the backup script.
-- **Server health in Settings:** slskd connected, the LaCie mounted, free space; a notification if the drive goes
-  missing instead of downloads quietly failing.
 - **Auto-get for chosen artists:** new releases from artists you pick are requested without asking.
 - **Album pages when MusicBrainz is busy:** show the cached page rather than an error.
 - **Deezer's capitals:** tidy titles like "KOOL FAITH / LOOSIES II" on album pages.

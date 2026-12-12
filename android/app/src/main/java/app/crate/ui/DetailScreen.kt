@@ -130,6 +130,7 @@ fun DetailScreen(api: Api, id: Int, onMessage: (String) -> Unit, onBack: () -> U
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 24.dp))
                 Spacer(Modifier.height(12.dp))
                 StatusChip(j.status)
+                if (j.status == "imported") PlayInPlexamp(api, j.artist, j.album, Modifier.padding(top = 8.dp))
             }
         }
         sourceNote(j.source)?.let { note ->

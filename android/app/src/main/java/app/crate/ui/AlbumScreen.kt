@@ -114,7 +114,7 @@ fun AlbumScreen(api: Api, id: String?, artist: String?, title: String?, onOpenRe
         }
         val a = album
         when {
-            a != null -> AlbumBody(a, requested, busy, onOpenRequest,
+            a != null -> AlbumBody(api, a, requested, busy, onOpenRequest,
                 onGet = { get(Album(id = a.id, title = a.title, artist = a.artist)) })
             notFound -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 EmptyState(Icons.Outlined.TravelExplore, "No tracklist for this one",
@@ -132,7 +132,7 @@ fun AlbumScreen(api: Api, id: String?, artist: String?, title: String?, onOpenRe
 }
 
 @Composable
-private fun AlbumBody(a: AlbumDetail, justRequested: Int?, busy: Boolean, onOpenRequest: (Int) -> Unit,
+private fun AlbumBody(api: Api, a: AlbumDetail, justRequested: Int?, busy: Boolean, onOpenRequest: (Int) -> Unit,
                       onGet: () -> Unit) {
     val context = LocalContext.current
     val requestId = justRequested ?: a.requestId
@@ -163,6 +163,7 @@ private fun AlbumBody(a: AlbumDetail, justRequested: Int?, busy: Boolean, onOpen
                     }
                     else -> Button(onClick = onGet, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Get") }
                 }
+                if (owned) PlayInPlexamp(api, a.artist, a.title, Modifier.padding(top = 8.dp))
                 if (owned && requestId != null) TextButton(onClick = { onOpenRequest(requestId) }) { Text("Open request") }
             }
         }

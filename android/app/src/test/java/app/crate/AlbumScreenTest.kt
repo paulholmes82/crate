@@ -75,6 +75,46 @@ class AlbumScreenTest {
     }
 
     @Test
+    fun anAlbumInTheLibraryOffersPlexamp_onlyWhenPlexHasIt() {
+        val album = """{"id":"rg-have","source":"musicbrainz","title":"Alliance","artist":"GLOK","in_library":"mbid",
+            "tracks":[{"disc":1,"number":1,"title":"One"}]}"""
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = when (request.requestUrl!!.encodedPath) {
+                "/albums/rg-have" -> MockResponse().setBody(album)
+                "/plex" -> MockResponse().setBody("""{"enabled":true,"url":"https://plex.example/album/12"}""")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        rule.setContent { CrateTheme {
+            AlbumScreen(api(), "rg-have", null, null, onOpenRequest = {}, onMessage = {}, onBack = {})
+        } }
+        waitFor("Play in Plexamp")
+        val plex = generateSequence { server.takeRequest(1, TimeUnit.SECONDS) }
+            .first { it.requestUrl!!.encodedPath == "/plex" }.requestUrl!!
+        assertEquals("GLOK", plex.queryParameter("artist"))
+        assertEquals("Alliance", plex.queryParameter("album"))
+    }
+
+    @Test
+    fun noPlexampButtonWhenTheServerHasNoPlex() {
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = when (request.requestUrl!!.encodedPath) {
+                "/albums/rg-have" -> MockResponse().setBody("""{"id":"rg-have","source":"musicbrainz","title":"Alliance",
+                    "artist":"GLOK","in_library":"mbid","tracks":[{"disc":1,"number":1,"title":"One"}]}""")
+                "/plex" -> MockResponse().setBody("""{"enabled":false,"url":null}""")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        rule.setContent { CrateTheme {
+            AlbumScreen(api(), "rg-have", null, null, onOpenRequest = {}, onMessage = {}, onBack = {})
+        } }
+        waitFor("One")
+        rule.waitUntil(5000) { server.requestCount >= 2 }
+        rule.waitForIdle()
+        assertTrue(rule.onAllNodes(hasText("Play in Plexamp")).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
     fun anAlbumFromAnotherCatalogueSaysSo() {
         server.enqueue(MockResponse().setBody("""{"id":"deezer:7","source":"deezer","title":"Kool Faith",
             "artist":"TAGABOW","link":"https://www.deezer.com/album/7","tracks":[{"number":1,"title":"rodman"}],
