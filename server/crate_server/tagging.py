@@ -18,19 +18,28 @@ from .matching import Release, Track
 log = logging.getLogger(__name__)
 
 
+def original_date(release: Release, first_release: str | None) -> str:
+    """The album's first release: the release group's date, or this edition's, whichever is earlier."""
+    dates = [d for d in (first_release, release.date) if d]
+    return min(dates) if dates else ""
+
+
 def tag_file(path: str, release: Release, track: Track, rg_mbid: str | None, total_tracks: int,
-             total_discs: int) -> None:
+             total_discs: int, first_release: str | None = None) -> None:
+    """first_release: the release group's first release date. The original-date tags are always rewritten from it
+    (or the edition's date), so a stale or mistyped ORIGINALDATE from the uploader can't give Plex the wrong year."""
     try:
         ext = Path(path).suffix.lower()
+        orig = original_date(release, first_release)
         if ext == ".flac":
-            _flac(path, release, track, rg_mbid, total_tracks, total_discs)
+            _flac(path, release, track, rg_mbid, total_tracks, total_discs, orig)
         elif ext == ".mp3":
-            _mp3(path, release, track, rg_mbid, total_tracks, total_discs)
+            _mp3(path, release, track, rg_mbid, total_tracks, total_discs, orig)
     except Exception as e:  # tagging must never lose a finished album
         log.warning("could not tag %s: %s", path, e)
 
 
-def _flac(path, release, track, rg_mbid, total_tracks, total_discs):
+def _flac(path, release, track, rg_mbid, total_tracks, total_discs, orig=""):
     from mutagen.flac import FLAC
     f = FLAC(path)
     values = {
@@ -48,6 +57,13 @@ def _flac(path, release, track, rg_mbid, total_tracks, total_discs):
         del values["TITLE"]
     if release.date:
         values["DATE"] = release.date
+        values["YEAR"] = release.date[:4]
+    for k in ("ORIGINALDATE", "ORIGINALYEAR", "ORIGINAL_YEAR", "RELEASEDATE"):
+        if k in f:
+            del f[k]
+    if orig:
+        values["ORIGINALDATE"] = orig
+        values["ORIGINALYEAR"] = orig[:4]
     if rg_mbid:
         values["MUSICBRAINZ_RELEASEGROUPID"] = rg_mbid
     if track.recording_id:
@@ -59,8 +75,8 @@ def _flac(path, release, track, rg_mbid, total_tracks, total_discs):
     f.save()
 
 
-def _mp3(path, release, track, rg_mbid, total_tracks, total_discs):
-    from mutagen.id3 import ID3, ID3NoHeaderError, TALB, TDRC, TIT2, TPE1, TPE2, TPOS, TRCK, TXXX, UFID
+def _mp3(path, release, track, rg_mbid, total_tracks, total_discs, orig=""):
+    from mutagen.id3 import ID3, ID3NoHeaderError, TALB, TDOR, TDRC, TIT2, TPE1, TPE2, TPOS, TRCK, TXXX, UFID
     try:
         tags = ID3(path)
     except ID3NoHeaderError:
@@ -73,6 +89,10 @@ def _mp3(path, release, track, rg_mbid, total_tracks, total_discs):
     tags.setall("TPOS", [TPOS(encoding=3, text=f"{track.disc}/{total_discs}")])
     if release.date:
         tags.setall("TDRC", [TDRC(encoding=3, text=release.date)])
+    for frame in ("TDOR", "TORY", "TYER", "TXXX:originalyear", "TXXX:ORIGINALYEAR"):
+        tags.delall(frame)
+    if orig:
+        tags.setall("TDOR", [TDOR(encoding=3, text=orig)])
     if not tags.getall("TPE1"):
         tags.add(TPE1(encoding=3, text=release.artist))
     if release.source == "musicbrainz":

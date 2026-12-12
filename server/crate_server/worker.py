@@ -466,7 +466,7 @@ class Worker:
                                 f"getting them again")
             return await self.next_source(job_id)
 
-        filed = await asyncio.to_thread(self._file, plan, dest, release, job["rg_mbid"], discs)
+        filed = await asyncio.to_thread(self._file, plan, dest, release, job["rg_mbid"], discs, job["release_date"])
         for did, target in filed:
             self.db.update_download(did, local_path=str(target))
         await asyncio.to_thread(self._carry_cover_and_tidy, {src.parent for _, src, _, _ in plan}, dest)
@@ -493,7 +493,7 @@ class Worker:
         return [did for did, src, target, _ in plan if not src.is_file() and not target.is_file()]
 
     @staticmethod
-    def _file(plan, dest: Path, release, rg_mbid, discs: int) -> list[tuple[int, Path]]:
+    def _file(plan, dest: Path, release, rg_mbid, discs: int, first_release: str | None = None) -> list[tuple[int, Path]]:
         dest.mkdir(parents=True, exist_ok=True)
         filed = []
         for did, src, target, t in plan:
@@ -502,7 +502,7 @@ class Worker:
                     target.unlink()  # a retry replacing its own earlier copy
                 shutil.move(str(src), target)
             # else: filed already, by an earlier attempt that stopped part-way
-            tag_file(str(target), release, t, rg_mbid, len(release.tracks), discs)
+            tag_file(str(target), release, t, rg_mbid, len(release.tracks), discs, first_release)
             filed.append((did, target))
         return filed
 

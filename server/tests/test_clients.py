@@ -92,6 +92,41 @@ def test_tagging_writes_musicbrainz_fields(tmp_path):
     assert t.getall("UFID")[0].data == b"rec-1"
 
 
+def test_a_wrong_original_date_from_the_uploader_is_replaced(tmp_path):
+    # Seen on MPTL Microplastics' Sod in Heaven (out 6 Feb 2026): 3 of 8 files carried ORIGINALDATE=2025-02-06,
+    # so Plex showed the album as 2025.
+    from mutagen.flac import FLAC
+    from mutagen.id3 import ID3, TDOR, TYER
+    from crate_server.matching import Release
+    from crate_server.tagging import tag_file
+    rel = Release(id="rel-1", title="Sod in Heaven", artist="MPTL Microplastics", date="2026-02-06",
+                  tracks=[Track(pos=1, disc=1, number=1, title="One", length_ms=1000)])
+    flac, mp3 = tmp_path / "t.flac", tmp_path / "t.mp3"
+    for p in (flac, mp3):
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", str(p)], check=True)
+    f = FLAC(flac)
+    f["ORIGINALDATE"], f["ORIGINALYEAR"], f["YEAR"] = "2025-02-06", "2025", "2025"
+    f.save()
+    t = ID3()
+    t.add(TDOR(encoding=3, text="2025-02-06"))
+    t.add(TYER(encoding=3, text="2025"))
+    t.save(mp3)
+    for p in (flac, mp3):
+        tag_file(str(p), rel, rel.tracks[0], "rg-1", 1, 1, first_release="2026-02-06")
+    f = FLAC(flac)
+    assert f["DATE"] == ["2026-02-06"] and f["YEAR"] == ["2026"]
+    assert f["ORIGINALDATE"] == ["2026-02-06"] and f["ORIGINALYEAR"] == ["2026"]
+    t = ID3(mp3)
+    assert str(t["TDOR"]) == "2026-02-06" and not t.getall("TYER")
+
+    # A reissue keeps the album's first release as its original date.
+    re = Release(id="rel-2", title="Old", artist="A", date="2019-03-01",
+                 tracks=[Track(pos=1, disc=1, number=1, title="One", length_ms=1000)])
+    tag_file(str(flac), re, re.tracks[0], "rg-2", 1, 1, first_release="1999-10-04")
+    f = FLAC(flac)
+    assert f["DATE"] == ["2019-03-01"] and f["ORIGINALDATE"] == ["1999-10-04"] and f["ORIGINALYEAR"] == ["1999"]
+
+
 def _mb_with(queries):
     from crate_server.musicbrainz import MusicBrainz
 
