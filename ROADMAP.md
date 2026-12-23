@@ -16,8 +16,8 @@ Releases page → Settings → Check for update).
 | **0.8.2** | Pause searching while the internet is down | Nothing | **Done** (server only) |
 | **0.8.3** | A now-playing widget on the phone's home screen | The Plex token (as 0.8.1) | **Done** (app 0.8.3) |
 | **0.8.4** | The widget's cover fills the whole widget; sharp buttons | Nothing | **Done** (app 0.8.4) |
-| **0.8.5** | Plex: instant widget updates, and checking imports in Plex | Turning on the webhook (Settings → Plex) | **Built** (app 0.8.5) |
-| **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing (one full library rescan, automatic) | **Built** (app 0.9.0) |
+| **0.8.5** | Plex: instant widget updates, and checking imports in Plex | Turning on the webhook (Settings → Plex) | **Done** (app 0.8.5) |
+| **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing (one full library rescan, automatic) | **Done** (app 0.9.0, server live 23 Dec) |
 | **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
 | **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
 
