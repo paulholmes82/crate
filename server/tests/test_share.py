@@ -12,7 +12,7 @@ from crate_server.config import Settings
 from crate_server.share import Share, allowed, first_url, from_youtube
 from crate_server.worker import Worker
 
-SPOTIFY_ALBUM = """<html><head><meta property="og:title" content="Universalis"/>
+SPOTIFY_ALBUM = """<html><head><meta property="og:title" content="Listen to Universalis - Album by Hammock | Spotify"/>
 <meta property="og:description" content="Hammock · Album · 2017 · 12 songs."/></head></html>"""
 SPOTIFY_TRACK = """<meta property="og:title" content="Mono No Aware"/>
 <meta property="og:description" content="Hammock · Universalis · Song · 2017"/>"""
@@ -78,6 +78,24 @@ def test_reads_each_kind_of_link():
     assert (got["artist"], got["album"]) == ("Hammock", "Universalis")
     got, _ = resolve("https://music.youtube.com/playlist?list=OLAK5uy_abc")
     assert (got["artist"], got["album"]) == ("Hammock", "Universalis")
+
+
+def test_bandcamps_bot_check_falls_back_to_the_shared_words_or_the_link():
+    class Challenge(Web):
+        def handler(self, req):
+            self.asked.append(str(req.url))
+            return httpx.Response(200, text="<title>Client Challenge</title>JavaScript is disabled in your browser.")
+
+    def via(text):
+        web = Challenge()
+        return asyncio.run(Share(httpx.AsyncClient(transport=httpx.MockTransport(web.handler))).resolve(text))
+
+    got = via("Check out Sod in Heaven by MPTL Microplastics on Bandcamp https://mptl.bandcamp.com/album/sod-in-heaven")
+    assert (got["artist"], got["album"]) == ("MPTL Microplastics", "Sod in Heaven")
+    got = via("https://hammock.bandcamp.com/album/universalis")
+    assert (got["artist"], got["album"]) == ("hammock", "universalis")  # the album lookup matches names loosely
+    got = via("https://glok.bandcamp.com/track/clarion-call")
+    assert (got["artist"], got.get("album"), got["track"]) == ("glok", None, "clarion call")
 
 
 def test_short_links_are_followed_but_only_to_music_sites():

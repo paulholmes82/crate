@@ -64,11 +64,15 @@ def _clean(album: str | None) -> str | None:
 
 
 def from_spotify(page: str, url: str) -> dict | None:
-    # og:description: "Hammock · Album · 2017 · 12 songs." (album) or "Hammock · Universalis · Song · 2017" (track)
+    # og:title: "Listen to Discovery - Album by Daft Punk | Spotify" (as served to a phone's browser), or just the
+    # name; og:description: "Daft Punk · Album · 2001 · 14 songs" (album) or "Hammock · Universalis · Song · 2017"
     title, desc = _meta(page, "og:title"), _meta(page, "og:description") or ""
     parts = [p.strip() for p in desc.split("·")]
     if not title or len(parts) < 2:
         return None
+    title = re.sub(r"^Listen to\s+", "", title)
+    m = re.match(r"(.+?) - (?:Album|Single|EP|Compilation|Song) by .+? \| Spotify$", title)
+    title = m.group(1) if m else re.sub(r"\s*\|\s*Spotify$", "", title)
     if "/track/" in url and len(parts) >= 3:
         return {"artist": parts[0], "album": parts[1], "track": title}
     return {"artist": parts[0], "album": title}
@@ -87,6 +91,27 @@ def from_bandcamp(page: str, url: str) -> dict | None:
     t = _meta(page, "og:title") or ""
     m = re.match(r"(.+), by (.+)$", t)  # "Universalis, by Hammock"
     return {"artist": m.group(2), "album": m.group(1)} if m else None
+
+
+def from_text_or_link(text: str, url: str) -> dict | None:
+    """When the page can't be read (Bandcamp shows scripts a bot check): the words shared with the link ("Universalis
+    by Hammock"), else the link itself (hammock.bandcamp.com/album/universalis)."""
+    words = URL.sub(" ", text or "")
+    words = re.sub(r"^\s*(check out|listen to|i'm listening to|now playing:?)\s+", "", words.strip(), flags=re.I)
+    m = re.match(r"[\"“]?(.+?)[\"”]?,? by (.+?)(?: on (?:Bandcamp|Spotify|Apple Music|TIDAL|Deezer))?[\s.!]*$",
+                 words.strip(), re.I)
+    if m:
+        return {"artist": m.group(2).strip(), "album": m.group(1).strip()}
+    u = urllib.parse.urlsplit(url)
+    sub = (u.hostname or "").split(".")[0]
+    slug = re.match(r"/(album|track)/([^/?#]+)", u.path)
+    if (u.hostname or "").endswith("bandcamp.com") and slug and sub not in ("www", "bandcamp"):
+        name = lambda x: urllib.parse.unquote(x).replace("-", " ").strip()
+        found = {"artist": name(sub), "album": name(slug.group(2))}
+        if slug.group(1) == "track":
+            found = {"artist": found["artist"], "album": None, "track": found["album"]}
+        return found
+    return None
 
 
 def from_tidal(page: str, url: str) -> dict | None:
@@ -140,7 +165,10 @@ class Share:
             found = await self._resolve(url)
         except (httpx.HTTPError, ValueError, KeyError, IndexError) as e:
             log.info("couldn't read shared link %s: %s", url, e)
-            return None
+            found = None
+        if not found and not (urllib.parse.urlsplit(url).hostname or "").endswith(("apple.com", "deezer.com")):
+            guess = from_text_or_link(text, url)  # the APIs' answers are exact; pages can be unreadable
+            found = self._tag(guess, "link", url) if guess else None
         if not found or not (found.get("artist") and (found.get("album") or found.get("track"))):
             return None
         found["album"] = _clean(found.get("album"))

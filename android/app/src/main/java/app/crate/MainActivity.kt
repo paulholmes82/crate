@@ -85,6 +85,8 @@ sealed interface Incoming {
     data class Search(val text: String) : Incoming
     data class Picks(val week: String?, val title: String? = null) : Incoming
     data class Artist(val name: String) : Incoming
+    /** Shared from another app: the server reads the link; [fallback] is the text to search for if it can't. */
+    data class Share(val text: String, val fallback: String) : Incoming
 }
 
 fun parse(intent: Intent?): Incoming? {
@@ -93,7 +95,11 @@ fun parse(intent: Intent?): Incoming? {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         // Shared links usually carry the album in the text before the URL.
         val clean = text.replace(Regex("https?://\\S+"), "").replace(Regex("\\s+"), " ").trim()
-        return if (clean.isNotEmpty()) Incoming.Search(clean.take(120)) else null
+        return when {
+            Regex("https?://").containsMatchIn(text) -> Incoming.Share(text.take(2000), clean.take(120))
+            clean.isNotEmpty() -> Incoming.Search(clean.take(120))
+            else -> null
+        }
     }
     val uri: Uri = intent.data ?: return null
     if (uri.scheme != "crate") return null
@@ -126,7 +132,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private object Routes {
+/** Where a shared link goes: the album's page, a search for the track, or a search for the shared words. */
+internal fun shareDestination(r: app.crate.data.ShareResult?, fallback: String): String? = when {
+    r != null && r.found && !r.album.isNullOrBlank() -> Routes.album(r.id, r.artist, r.album)
+    r != null && r.found && !r.track.isNullOrBlank() -> Routes.search("${r.artist} ${r.track}")
+    fallback.isNotBlank() -> Routes.search(fallback)
+    else -> null
+}
+
+internal object Routes {
     const val REQUESTS = "requests"
     const val SEARCH = "search?q={q}"
     const val DETAIL = "request/{id}"
@@ -195,6 +209,14 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                 nav.navigate(Routes.detail(job.id))
             } catch (e: Exception) {
                 say(e.message ?: "Couldn't request it")
+            }
+            is Incoming.Share -> {
+                say("Looking up the link…")
+                val r = runCatching { api.share(i.text) }.getOrNull()
+                when (val to = shareDestination(r, i.fallback)) {
+                    null -> say("Couldn't tell what that link is")
+                    else -> nav.navigate(to) { launchSingleTop = true }
+                }
             }
             null -> Unit
         }

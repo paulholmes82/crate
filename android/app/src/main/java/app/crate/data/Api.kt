@@ -133,6 +133,20 @@ data class ManyRequests(val requests: List<NewRequest>)
 @Serializable
 data class ManyResult(val created: Int = 0, val existing: Int = 0)
 
+/** What a shared link is about (POST /share). [id]: the album's catalogue id, when found. */
+@Serializable
+data class ShareResult(
+    val found: Boolean = false,
+    val artist: String = "",
+    val album: String? = null,
+    val track: String? = null,
+    val source: String? = null,
+    val id: String? = null,
+)
+
+@Serializable
+data class SharedText(val text: String)
+
 /** One of the weekly newsletter's recommendations. */
 @Serializable
 data class AlbumTrack(val disc: Int = 1, val number: Int = 0, val title: String = "",
@@ -550,6 +564,7 @@ class Api(private val prefs: Prefs) {
     suspend fun create(album: Album): Job =
         post("requests", json.encodeToString(NewRequest(album.id.ifBlank { null }, album.artist, album.title)))
     suspend fun createByMbid(mbid: String): Job = post("requests", json.encodeToString(NewRequest(mbid)))
+    suspend fun share(text: String): ShareResult = post("share", json.encodeToString(SharedText(text)))
     suspend fun createMany(albums: List<Album>): ManyResult = post("requests/many", json.encodeToString(
         ManyRequests(albums.map { NewRequest(it.id.ifBlank { null }, it.artist, it.title) })))
     suspend fun artist(name: String?, id: String? = null): ArtistPage = get("artists", buildMap {
