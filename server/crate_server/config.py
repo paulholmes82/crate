@@ -18,6 +18,12 @@ class Settings(BaseSettings):
     library_scan_hours: float = 24
 
     db_path: str = "/data/crate.db"
+    # The Mac's memory and swap, written every minute by host/crate-host-stats.sh (see host/README.md). New
+    # downloads wait while swap is at swap_critical_gb or more (the OrbStack watchdog's level) or memory pressure
+    # is critical.
+    host_stats_path: str = "/data/host-stats.json"
+    swap_warn_gb: float = 4
+    swap_critical_gb: float = 5
     port: int = 8689
 
     # Protects the API. Send as "Authorization: Bearer <token>" or ?token=<token>

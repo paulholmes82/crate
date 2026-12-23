@@ -46,6 +46,10 @@ searches in step 7.
 
 - **Requests:** everything you've asked for, grouped (Needs you · In progress · Waiting · In library · Not found), with
   live progress. The tab shows a badge when something needs you.
+- **Status** (top of Settings): Soulseek, the music drive, the downloads folder, Plex, the Mac's memory and swap
+  (with the biggest apps) and Crate's own memory, each with a coloured dot. While the Mac is critically short of
+  memory (5 GB of swap, or pressure critical), new downloads wait and the card says so. The Mac's figures come from
+  a small launchd job, `host/crate-host-stats.sh` (install steps in `host/README.md`).
 - **Artist pages:** tap the artist on an album page (or the track on the Now playing widget) for their albums and
   EPs, newest first, with what you have marked and **Get the N you don't have**.
 - **Share to Crate:** share a Spotify, Apple Music, Bandcamp, Deezer, Tidal or YouTube link to Crate and it opens
@@ -225,6 +229,7 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | POST | `/notifications/test` | Push a test notification to every registered phone |
 | GET | `/library/status` | Album count, last scan, progress while scanning |
 | POST | `/library/scan` | Rescan now (in the background; only changed folders are re-read) |
+| GET | `/status` | Soulseek, the drives, Plex, the Mac's memory (see `host/README.md`) and Crate's own: ok / warn / bad |
 | GET | `/library/upgrades` | Albums only as MP3/AAC, and albums missing tracks, most played in Plex first |
 | POST | `/library/upgrade` | `{path, want: flac\|complete}`: an upgrade request; the old copy goes to `.crate-replaced` |
 | GET | `/artists?name=` | An artist's albums and EPs, marked In library / requested (or `{choose}` if ambiguous) |

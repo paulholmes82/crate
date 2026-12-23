@@ -63,6 +63,8 @@ class Worker:
         self._online = True          # slskd logged in to Soulseek (false while the internet is down)
         self._online_since = 0.0     # when it last came back: download timeouts count from here
         self._told_offline: set[int] = set()  # requests already told they're waiting for the connection
+        self._told_held: set[int] = set()     # ... and told they're waiting for the Mac to have memory to spare
+        self.status = None                    # status.Status, set by the app: holds off new downloads when needed
         self._requeued: set[int] = set()      # downloads asked for again after this outage (once each)
 
     # ------------------------------------------------------------------ loop
@@ -114,12 +116,20 @@ class Worker:
 
     async def tick(self) -> None:
         online = await self.check_online()
+        held = self.status.hold_reason() if self.status else None
+        if not held:
+            self._told_held.clear()
         for job in self.db.jobs_due(self.clock()):
             if not online:
                 if job["id"] not in self._told_offline:
                     self._told_offline.add(job["id"])
                     self.db.log(job["id"], "Soulseek is offline (is the internet down?); "
                                            "waiting to search until it's back")
+                continue
+            if held:
+                if job["id"] not in self._told_held:
+                    self._told_held.add(job["id"])
+                    self.db.log(job["id"], f"waiting to start: {held}")
                 continue
             await self._guarded(job["id"], self.start_round, retry_in=300)
         for job in self.db.jobs(D.DOWNLOADING):

@@ -28,6 +28,7 @@ from .picks import WEEK, Picks
 from .plex import Plex
 from .plexcheck import PlexChecks
 from .share import Share
+from .status import Status
 from .upgrades import Upgrades
 from .watch import Watcher
 from .musicbrainz import MusicBrainz
@@ -152,6 +153,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.plex = Plex(s.plex_url, s.plex_token, s.import_dir, s.plex_music_dir, s.plexamp_link)
         if getattr(worker, "plex_checks", None) is None:
             worker.plex_checks = PlexChecks(worker.db, worker.plex, worker.notifier, link=worker._link)
+        if getattr(worker, "status", None) is None:
+            worker.status = Status(s, worker.slskd, worker.plex)
         if getattr(worker, "upgrades", None) is None:
             worker.upgrades = Upgrades(worker.db, worker.mb, worker.library, worker.plex)
         if getattr(worker, "share", None) is None:
@@ -221,6 +224,11 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
     @app.get("/health")
     def health():
         return {"ok": True}
+
+    @app.get("/status", dependencies=[Depends(auth)])
+    async def status(w: Worker = Depends(W)):
+        """Soulseek, the drives, Plex, the Mac's memory and Crate's own, each ok / warn / bad / unknown."""
+        return await w.status.report()
 
     @app.get("/search", dependencies=[Depends(auth)])
     async def search(q: str, field: str = "any", type: str = "", year_from: int | None = None,

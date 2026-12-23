@@ -18,6 +18,7 @@ Releases page → Settings → Check for update).
 | **0.8.4** | The widget's cover fills the whole widget; sharp buttons | Nothing | **Done** (app 0.8.4) |
 | **0.8.5** | Plex: instant widget updates, and checking imports in Plex | Turning on the webhook (Settings → Plex) | **Done** (app 0.8.5) |
 | **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing (one full library rescan, automatic) | **Done** (app 0.9.0, server live 23 Dec) |
+| **0.9.1** | Status card in Settings, and waiting while the Mac is short of memory | Installing a small launchd job on the Mac (host/README.md) | **Built** (app 0.9.1) |
 | **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
 | **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
 
@@ -229,6 +230,15 @@ The original plan:
   then it opens Plex's web player.
 - Server options: `CRATE_PLEX_URL`, `CRATE_PLEX_TOKEN`, `CRATE_PLEX_MUSIC_DIR`, `CRATE_PLEXAMP_LINK`.
 
+## 0.9.1: Status card
+
+Built 23 Dec 2026, ahead of 0.10, because the 8 GB Mac froze on 28 Nov and came close on 10 and 19 Dec. Settings
+opens with a card checking Soulseek, the music drive, the downloads folder, Plex, the Mac's memory and swap (and
+the biggest apps), and Crate's and slskd's memory. Crate runs in OrbStack's VM and can't see the Mac's memory, so a
+small launchd job (`host/crate-host-stats.sh`, every minute, read-only) writes it to Crate's data folder. At 5 GB of
+swap (the OrbStack watchdog's level) or critical memory pressure, new downloads wait; running ones carry on. Figures
+more than 5 minutes old are ignored, so a stopped job never holds anything up.
+
 ## 0.10: Smarter suggestions and buying
 
 - **Suggestions weighted by what you play.** The weekly artist check ranks new releases by your Plex (or
@@ -248,10 +258,7 @@ The original plan:
   next to the tracks, which Plexamp shows as scrolling lyrics.
 - **Lidarr overlap:** mark albums Lidarr already monitors, so the two don't fetch the same thing.
 - **Tour dates on artist pages** from the tour-alerts service.
-- **Status card in Settings:** slskd connected, the LaCie responding, free space, Plex reachable (replaces the
-  "Server health" backlog item). It also shows swap and the memory used by Crate, slskd and OrbStack, and Crate holds
-  off starting big downloads while swap is critical (added 23 Dec 2026: the 8 GB Mac froze on 28 Nov and came close
-  on 10 and 19 Dec).
+- ~~Status card in Settings~~: brought forward as 0.9.1.
 
 ## Backlog
 

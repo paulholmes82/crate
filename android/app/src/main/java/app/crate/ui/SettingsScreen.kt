@@ -71,6 +71,7 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (prefs.serverUrl.isNotBlank()) StatusCard(api)
         SettingsCard("At home", "Where Crate runs on your Mac, for example http://192.168.1.10:8689, and the token from its .env file.") {
             OutlinedTextField(url, { url = it }, label = { Text("Server address") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())

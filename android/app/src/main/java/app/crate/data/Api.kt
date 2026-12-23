@@ -186,6 +186,17 @@ data class UpgradeItem(
 @Serializable
 data class UpgradeAsk(val path: String, val want: String)
 
+/** GET /status: each check is ok, warn, bad or unknown; held says why new downloads are waiting, if they are. */
+@Serializable
+data class ServerStatus(
+    val level: String = "ok",
+    val checks: List<StatusCheck> = emptyList(),
+    val held: String? = null,
+)
+
+@Serializable
+data class StatusCheck(val name: String, val level: String, val detail: String = "")
+
 /** One of the weekly newsletter's recommendations. */
 @Serializable
 data class AlbumTrack(val disc: Int = 1, val number: Int = 0, val title: String = "",
@@ -613,6 +624,7 @@ class Api(private val prefs: Prefs) {
     suspend fun create(album: Album): Job =
         post("requests", json.encodeToString(NewRequest(album.id.ifBlank { null }, album.artist, album.title)))
     suspend fun createByMbid(mbid: String): Job = post("requests", json.encodeToString(NewRequest(mbid)))
+    suspend fun status(): ServerStatus = get("status")
     suspend fun upgrades(): LibraryUpgrades = get("library/upgrades")
     suspend fun upgrade(path: String, want: String): Job = post("library/upgrade", json.encodeToString(UpgradeAsk(path, want)))
     suspend fun share(text: String): ShareResult = post("share", json.encodeToString(SharedText(text)))
