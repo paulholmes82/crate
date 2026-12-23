@@ -26,6 +26,7 @@ from .library import Library, key as name_key
 from .picks import WEEK, Picks
 from .plex import Plex
 from .plexcheck import PlexChecks
+from .share import Share
 from .watch import Watcher
 from .musicbrainz import MusicBrainz
 from .notify import Devices, Notifier
@@ -70,6 +71,10 @@ class NewRequest(BaseModel):
 
 class ManyRequests(BaseModel):
     requests: list[NewRequest]
+
+
+class Shared(BaseModel):
+    text: str  # what Android's share sheet handed the app: usually a link, often with a title around it
 
 
 class ArtistChoice(BaseModel):
@@ -140,6 +145,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.plex = Plex(s.plex_url, s.plex_token, s.import_dir, s.plex_music_dir, s.plexamp_link)
         if getattr(worker, "plex_checks", None) is None:
             worker.plex_checks = PlexChecks(worker.db, worker.plex, worker.notifier, link=worker._link)
+        if getattr(worker, "share", None) is None:
+            worker.share = Share(itunes_country=s.itunes_country)
         if getattr(worker, "artists", None) is None:
             worker.artists = Artists(worker.db, worker.mb)
         if getattr(worker, "albums", None) is None:
@@ -260,6 +267,23 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
                 "in_library": sum(1 for a in albums if a["in_library"]),
                 "gaps": sum(1 for a in albums if a["studio"] and a.get("type", "").startswith("Album")
                             and not a["in_library"] and not a["request_id"])}
+
+    @app.post("/share", dependencies=[Depends(auth)])
+    async def share(body: Shared, w: Worker = Depends(W)):
+        """Share to Crate: the album a shared Spotify, Apple Music, Bandcamp, Deezer, Tidal or YouTube link is about,
+        with its catalogue id when one is found ({"found": false} if the link can't be read; the app then searches
+        for the text instead)."""
+        got = await w.share.resolve(body.text[:2000])
+        if not got:
+            return {"found": False}
+        out = {"found": True, "artist": got["artist"], "album": got.get("album"), "track": got.get("track"),
+               "source": got["source"], "id": None}
+        if got.get("album"):
+            try:
+                out["id"] = await w.albums.find_id(got["artist"], got["album"])
+            except httpx.HTTPError:
+                pass  # the album page looks it up again by name
+        return out
 
     @app.post("/artists/choose", dependencies=[Depends(auth)])
     def artist_choose(c: ArtistChoice, w: Worker = Depends(W)):
