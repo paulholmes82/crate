@@ -1,5 +1,6 @@
 package app.crate.ui
 
+import androidx.compose.foundation.clickable
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -76,7 +77,8 @@ internal fun longDate(date: String?): String? = date?.let {
  */
 @Composable
 fun AlbumScreen(api: Api, id: String?, artist: String?, title: String?, onOpenRequest: (Int) -> Unit,
-                onMessage: (String) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
+                onMessage: (String) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier,
+                onArtist: (String) -> Unit = {}) {
     var album by remember { mutableStateOf<AlbumDetail?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var notFound by remember { mutableStateOf(false) }
@@ -114,7 +116,7 @@ fun AlbumScreen(api: Api, id: String?, artist: String?, title: String?, onOpenRe
         }
         val a = album
         when {
-            a != null -> AlbumBody(api, a, requested, busy, onOpenRequest,
+            a != null -> AlbumBody(api, a, requested, busy, onOpenRequest, onArtist,
                 onGet = { get(Album(id = a.id, title = a.title, artist = a.artist)) })
             notFound -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 EmptyState(Icons.Outlined.TravelExplore, "No tracklist for this one",
@@ -133,7 +135,7 @@ fun AlbumScreen(api: Api, id: String?, artist: String?, title: String?, onOpenRe
 
 @Composable
 private fun AlbumBody(api: Api, a: AlbumDetail, justRequested: Int?, busy: Boolean, onOpenRequest: (Int) -> Unit,
-                      onGet: () -> Unit) {
+                      onArtist: (String) -> Unit, onGet: () -> Unit) {
     val context = LocalContext.current
     val requestId = justRequested ?: a.requestId
     val status = if (justRequested != null) "queued" else a.requestStatus
@@ -145,7 +147,9 @@ private fun AlbumBody(api: Api, a: AlbumDetail, justRequested: Int?, busy: Boole
                 Spacer(Modifier.height(16.dp))
                 Text(a.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
                 Text(a.artist, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clickable(onClickLabel = "More by ${a.artist}") { onArtist(a.artist) }
+                        .padding(4.dp).testTag("album-artist"))
                 val meta = listOfNotNull(a.type, longDate(a.date), a.label).joinToString(" · ")
                 if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))

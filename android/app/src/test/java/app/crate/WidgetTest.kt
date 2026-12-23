@@ -42,6 +42,7 @@ class WidgetTest {
 
     @Test
     fun showsTheTrackAndControlsAndDownloads() = runGlanceAppWidgetUnitTest {
+        setContext(ApplicationProvider.getApplicationContext())
         provideComposable {
             WidgetContent(WidgetState(NowPlaying(enabled = true, sessions = listOf(playing),
                 downloading = listOf(Downloading(3, "Hammock", "Universalis", 4, 10)))))
@@ -57,6 +58,7 @@ class WidgetTest {
 
     @Test
     fun withACoverItFillsTheWidgetAndTheControlsStay() = runGlanceAppWidgetUnitTest {
+        setContext(ApplicationProvider.getApplicationContext())
         val cover = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
         provideComposable {
             WidgetContent(WidgetState(NowPlaying(enabled = true, sessions = listOf(playing),
@@ -73,6 +75,7 @@ class WidgetTest {
 
     @Test
     fun aPausedTrackOffersPlay() = runGlanceAppWidgetUnitTest {
+        setContext(ApplicationProvider.getApplicationContext())
         provideComposable { WidgetContent(WidgetState(NowPlaying(enabled = true, sessions = listOf(paused)))) }
         onNode(hasContentDescription("Play")).assertExists()
         onNode(hasContentDescription("Pause")).assertDoesNotExist()
@@ -81,14 +84,17 @@ class WidgetTest {
     @Test
     fun saysWhyWhenThereIsNothingToShow() {
         runGlanceAppWidgetUnitTest {
+        setContext(ApplicationProvider.getApplicationContext())
             provideComposable { WidgetContent(WidgetState(NowPlaying(enabled = true))) }
             onNode(hasText("Nothing playing on Plex")).assertExists()
         }
         runGlanceAppWidgetUnitTest {
+        setContext(ApplicationProvider.getApplicationContext())
             provideComposable { WidgetContent(WidgetState(NowPlaying(enabled = false))) }
             onNode(hasText("Plex isn't set up on Crate's server")).assertExists()
         }
         runGlanceAppWidgetUnitTest {
+        setContext(ApplicationProvider.getApplicationContext())
             provideComposable { WidgetContent(WidgetState(error = "Can't reach the Crate server (timeout)")) }
             onNode(hasText("Can't reach the Crate server (timeout)")).assertExists()
             onNode(hasText("Tap to try again")).assertExists()

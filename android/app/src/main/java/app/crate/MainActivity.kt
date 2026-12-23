@@ -71,6 +71,7 @@ import app.crate.data.PicksBadge
 import app.crate.data.Prefs
 import app.crate.ui.CrateTheme
 import app.crate.ui.AlbumScreen
+import app.crate.ui.ArtistScreen
 import app.crate.ui.DetailScreen
 import app.crate.ui.RequestsScreen
 import app.crate.ui.SearchScreen
@@ -83,6 +84,7 @@ sealed interface Incoming {
     data class Get(val mbid: String?, val artist: String, val album: String) : Incoming
     data class Search(val text: String) : Incoming
     data class Picks(val week: String?, val title: String? = null) : Incoming
+    data class Artist(val name: String) : Incoming
 }
 
 fun parse(intent: Intent?): Incoming? {
@@ -101,6 +103,7 @@ fun parse(intent: Intent?): Incoming? {
             uri.getQueryParameter("album").orEmpty())
         "search" -> uri.getQueryParameter("q")?.let { Incoming.Search(it) }
         "picks" -> Incoming.Picks(uri.getQueryParameter("week"), uri.getQueryParameter("title"))
+        "artist" -> uri.getQueryParameter("name")?.takeIf { it.isNotBlank() }?.let { Incoming.Artist(it) }
         else -> null
     }
 }
@@ -130,6 +133,9 @@ private object Routes {
     const val SETTINGS = "settings"
     const val PICKS = "picks?week={week}&title={title}"
     const val ALBUM = "album?id={id}&artist={artist}&title={title}"
+    const val ARTIST = "artist?name={name}&id={id}"
+    fun artist(name: String, id: String? = null) =
+        "artist?name=${Uri.encode(name)}" + (if (id != null) "&id=${Uri.encode(id)}" else "")
     fun album(id: String?, artist: String, title: String) =
         "album?id=${Uri.encode(id.orEmpty())}&artist=${Uri.encode(artist)}&title=${Uri.encode(title)}"
     fun picks(week: String? = null, title: String? = null) = when {
@@ -181,6 +187,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
             is Incoming.Open -> nav.navigate(Routes.detail(i.id))
             is Incoming.Search -> nav.navigate(Routes.search(i.text)) { launchSingleTop = true }
             is Incoming.Picks -> nav.navigate(Routes.picks(i.week, i.title)) { popUpTo(Routes.REQUESTS) }
+            is Incoming.Artist -> nav.navigate(Routes.artist(i.name)) { launchSingleTop = true }
             is Incoming.Get -> try {
                 val job = if (i.mbid != null) api.createByMbid(i.mbid)
                 else api.create(Album(id = "", title = i.album, artist = i.artist))
@@ -225,7 +232,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
         bottomBar = { if (route == null || route in Routes.TABS) BottomBar(nav, route, jobs.needsYou, picksBadge.unseen) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
-        val content = if (route == Routes.DETAIL || route == Routes.ALBUM) Modifier.padding(bottom = pad.calculateBottomPadding()) else Modifier.padding(pad)
+        val content = if (route == Routes.DETAIL || route == Routes.ALBUM || route == Routes.ARTIST) Modifier.padding(bottom = pad.calculateBottomPadding()) else Modifier.padding(pad)
         NavHost(nav, startDestination = Routes.REQUESTS, modifier = content) {
             composable(Routes.REQUESTS) {
                 RequestsScreen(jobs, onOpen = { nav.navigate(Routes.detail(it)) },
@@ -260,8 +267,18 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                 val args = it.arguments
                 AlbumScreen(api, args?.getString("id")?.ifBlank { null }, args?.getString("artist"),
                     args?.getString("title"), onOpenRequest = { id -> nav.navigate(Routes.detail(id)) },
+                    onArtist = { name -> nav.navigate(Routes.artist(name)) },
                     onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
                     onBack = { nav.popBackStack() }, modifier = Modifier.testTag("screen-album"))
+            }
+            composable(Routes.ARTIST, arguments = listOf("name", "id").map { name ->
+                navArgument(name) { type = NavType.StringType; nullable = true }
+            }) {
+                val args = it.arguments
+                ArtistScreen(api, args?.getString("name"), args?.getString("id")?.ifBlank { null },
+                    onAlbum = { a -> nav.navigate(Routes.album(a.id, a.artist, a.title)) },
+                    onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
+                    onBack = { nav.popBackStack() }, modifier = Modifier.testTag("screen-artist"))
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(prefs, api, onSaved = {

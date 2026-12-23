@@ -236,7 +236,7 @@ private fun YearDialog(from: Int?, to: Int?, onDismiss: () -> Unit, onApply: (In
 }
 
 @Composable
-private fun AlbumItem(album: Album, justRequested: Int?, onOpen: () -> Unit, onGet: () -> Unit) {
+internal fun AlbumItem(album: Album, justRequested: Int?, onOpen: () -> Unit, onGet: () -> Unit) {
     val requestId = justRequested ?: album.requestId
     val status = if (justRequested != null) "queued" else album.requestStatus
     val owned = album.inLibrary != null || status == "imported" // filed by Crate counts, even before a rescan

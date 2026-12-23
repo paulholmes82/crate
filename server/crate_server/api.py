@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from . import db as D
 from .access import AccessVerifier, token_from, via_tunnel
 from .albums import Albums
+from .artists import Artists
 from .catalog import Catalogs
 from .config import Settings
 from .library import Library, key as name_key
@@ -65,6 +66,16 @@ class NewRequest(BaseModel):
     artist: str = ""
     album: str = ""
     release_group_mbid: str | None = None
+
+
+class ManyRequests(BaseModel):
+    requests: list[NewRequest]
+
+
+class ArtistChoice(BaseModel):
+    name: str          # the name the app looked up
+    id: str            # the MusicBrainz artist it means
+    artist_name: str = ""
 
 
 def job_summary(db: D.DB, row) -> dict:
@@ -129,6 +140,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.plex = Plex(s.plex_url, s.plex_token, s.import_dir, s.plex_music_dir, s.plexamp_link)
         if getattr(worker, "plex_checks", None) is None:
             worker.plex_checks = PlexChecks(worker.db, worker.plex, worker.notifier, link=worker._link)
+        if getattr(worker, "artists", None) is None:
+            worker.artists = Artists(worker.db, worker.mb)
         if getattr(worker, "albums", None) is None:
             worker.albums = Albums(worker.db, worker.mb, worker.catalogs)
         if getattr(worker, "watcher", None) is None:
@@ -222,6 +235,45 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         mark = annotate([{"id": d["id"], "artist": d["artist"], "title": d["title"]}], w.library,
                         w.db.jobs(limit=100000))[0]
         return d | {k: mark[k] for k in ("in_library", "request_id", "request_status")}
+
+    @app.get("/artists", dependencies=[Depends(auth)])
+    async def artist_page(name: str = "", id: str = "", w: Worker = Depends(W)):
+        """An artist's albums and EPs, newest first, marked In library / requested. By MusicBrainz id, or by name:
+        if the name could be several artists, {"choose": [...]} lists them (POST /artists/choose remembers one)."""
+        name, id = name.strip(), id.strip()
+        if not (name or id):
+            raise HTTPException(422, "give name or id")
+        try:
+            if not id:
+                id, choose = await w.artists.resolve(name)
+                if not id:
+                    return {"choose": choose, "name": name}
+            page = await w.artists.page(id)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code in (400, 404):
+                raise HTTPException(404, "No such artist on MusicBrainz")
+            raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
+        except httpx.HTTPError:
+            raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
+        albums = annotate([dict(a) for a in page["albums"]], w.library, w.db.jobs(limit=100000))
+        return {**page, "albums": albums,
+                "in_library": sum(1 for a in albums if a["in_library"]),
+                "gaps": sum(1 for a in albums if a["studio"] and a.get("type", "").startswith("Album")
+                            and not a["in_library"] and not a["request_id"])}
+
+    @app.post("/artists/choose", dependencies=[Depends(auth)])
+    def artist_choose(c: ArtistChoice, w: Worker = Depends(W)):
+        w.artists.remember_choice(c.name, c.id, c.artist_name or c.name)
+        return {"ok": True}
+
+    @app.post("/requests/many", dependencies=[Depends(auth)], status_code=201)
+    def new_requests(body: ManyRequests, w: Worker = Depends(W)):
+        """Several at once (an artist page's Get the gaps). Ones already asked for are left as they are."""
+        if len(body.requests) > 100:
+            raise HTTPException(422, "at most 100 at a time")
+        made = [create(w, r) for r in body.requests]
+        return {"created": sum(1 for _, new in made if new), "existing": sum(1 for _, new in made if not new),
+                "requests": [j for j, _ in made]}
 
     @app.get("/albums", dependencies=[Depends(auth)])
     async def album_by_name(artist: str, album: str, w: Worker = Depends(W)):

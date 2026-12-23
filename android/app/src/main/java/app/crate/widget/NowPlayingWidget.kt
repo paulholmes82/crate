@@ -1,6 +1,8 @@
 package app.crate.widget
 
 import android.content.Context
+import android.net.Uri
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
@@ -18,9 +20,11 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -199,6 +203,12 @@ private fun Plain(state: WidgetState, content: @Composable () -> Unit) {
     }
 }
 
+/** Tapping what's playing opens that artist's page in Crate ("More by this artist"). */
+internal fun artistIntent(context: Context, artist: String): Intent =
+    Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW)
+        .setData(Uri.parse("crate://artist?name=${Uri.encode(artist)}"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
 private val White = ColorProvider(Color.White)
 private val WhiteSoft = ColorProvider(Color(0xCCFFFFFF))
 
@@ -206,7 +216,7 @@ private val WhiteSoft = ColorProvider(Color(0xCCFFFFFF))
 private fun Playing(first: app.crate.data.PlexSession, d: NowPlaying, onCover: Boolean) {
     val c = GlanceTheme.colors
     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(GlanceModifier.defaultWeight().clickable(actionStartActivity<MainActivity>())) {
+        Column(GlanceModifier.defaultWeight().clickable(actionStartActivity(artistIntent(LocalContext.current, first.artist)))) {
             Text(first.title, maxLines = 1, style = TextStyle(color = if (onCover) White else c.onSurface,
                 fontSize = 17.sp, fontWeight = FontWeight.Bold))
             Text(first.artist, maxLines = 1, style = TextStyle(color = if (onCover) White else c.onSurface,

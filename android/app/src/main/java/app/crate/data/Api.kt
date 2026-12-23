@@ -104,7 +104,34 @@ data class Album(
     /** The request for this album, if you've asked for it already. */
     @SerialName("request_id") val requestId: Int? = null,
     @SerialName("request_status") val requestStatus: String? = null,
+    /** On artist pages: false for live albums, compilations, remixes and the like. */
+    val studio: Boolean = true,
 )
+
+/** An artist's page: their albums and EPs, newest first. With [choose] set, the name could be several artists. */
+@Serializable
+data class ArtistPage(
+    val id: String? = null,
+    val name: String = "",
+    val disambiguation: String? = null,
+    val country: String? = null,
+    val albums: List<Album> = emptyList(),
+    @SerialName("in_library") val inLibrary: Int = 0,
+    val gaps: Int = 0,
+    val choose: List<ArtistOption>? = null,
+)
+
+@Serializable
+data class ArtistOption(val id: String, val name: String, val disambiguation: String? = null, val country: String? = null)
+
+@Serializable
+data class ArtistChoice(val name: String, val id: String, @SerialName("artist_name") val artistName: String)
+
+@Serializable
+data class ManyRequests(val requests: List<NewRequest>)
+
+@Serializable
+data class ManyResult(val created: Int = 0, val existing: Int = 0)
 
 /** One of the weekly newsletter's recommendations. */
 @Serializable
@@ -523,6 +550,14 @@ class Api(private val prefs: Prefs) {
     suspend fun create(album: Album): Job =
         post("requests", json.encodeToString(NewRequest(album.id.ifBlank { null }, album.artist, album.title)))
     suspend fun createByMbid(mbid: String): Job = post("requests", json.encodeToString(NewRequest(mbid)))
+    suspend fun createMany(albums: List<Album>): ManyResult = post("requests/many", json.encodeToString(
+        ManyRequests(albums.map { NewRequest(it.id.ifBlank { null }, it.artist, it.title) })))
+    suspend fun artist(name: String?, id: String? = null): ArtistPage = get("artists", buildMap {
+        if (!id.isNullOrBlank()) put("id", id) else put("name", name.orEmpty())
+    })
+    suspend fun chooseArtist(name: String, option: ArtistOption) {
+        post<kotlinx.serialization.json.JsonObject>("artists/choose", json.encodeToString(ArtistChoice(name, option.id, option.name)))
+    }
     suspend fun retry(id: Int): Job = post("requests/$id/retry")
     suspend fun pick(id: Int, candidate: Int): Job = post("requests/$id/candidates/$candidate/pick")
     suspend fun registerDevice(d: NewDevice): DeviceResult = post("devices", json.encodeToString(d))

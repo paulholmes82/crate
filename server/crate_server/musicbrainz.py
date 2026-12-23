@@ -182,9 +182,9 @@ class MusicBrainz:
                                    date=r.get("date", ""), country=r.get("country", "") or "", tracks=tracks))
         return out
 
-    async def artist_of_release_group(self, rg_id: str) -> dict | None:
+    async def artist_of_release_group(self, rg_id: str, background: bool = True) -> dict | None:
         """The (single) credited artist of a release group: {"id", "name"}, or None for collaborations."""
-        rg = await self._get(f"/release-group/{rg_id}", {"inc": "artist-credits"}, background=True)
+        rg = await self._get(f"/release-group/{rg_id}", {"inc": "artist-credits"}, background=background)
         credits = rg.get("artist-credit", [])
         if len(credits) != 1:
             return None
@@ -213,6 +213,31 @@ class MusicBrainz:
             credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
             out.append({"id": rg["id"], "title": rg["title"], "artist": credit, "type": rg.get("primary-type"),
                         "date": rg.get("first-release-date") or None})
+        return out
+
+    async def search_artists(self, name: str) -> list[dict]:
+        """Artists matching a name, for the app (asked straight away, not in the background)."""
+        data = await self._get("/artist", {"query": f'artist:"{_lucene_escape(name)}"', "limit": 10})
+        return [{"id": a["id"], "name": a.get("name", ""), "disambiguation": a.get("disambiguation") or None,
+                 "country": a.get("country") or None, "score": int(a.get("score", 0)),
+                 "aliases": [x.get("name", "") for x in a.get("aliases", []) or []]}
+                for a in data.get("artists", [])]
+
+    async def artist(self, artist_id: str) -> dict:
+        a = await self._get(f"/artist/{artist_id}", {})
+        return {"id": a["id"], "name": a.get("name", ""), "disambiguation": a.get("disambiguation") or None,
+                "country": a.get("country") or None, "type": a.get("type") or None}
+
+    async def artist_release_groups(self, artist_id: str, types: str = "album|ep") -> list[dict]:
+        """Every release group of an artist's, of these types (MusicBrainz's browse, 100 at a time, up to 400)."""
+        out: list[dict] = []
+        while len(out) < 400:
+            data = await self._get("/release-group", {"artist": artist_id, "type": types, "limit": 100,
+                                                      "offset": len(out), "inc": "artist-credits"})
+            page = data.get("release-groups", [])
+            out.extend(page)
+            if len(page) < 100 or len(out) >= int(data.get("release-group-count", 0)):
+                break
         return out
 
     async def close(self) -> None:
