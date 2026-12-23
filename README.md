@@ -26,6 +26,10 @@ Find an album on your phone, tap **Get**, and it turns up in your music library.
 
 If the best match is weak, Crate doesn't guess. It marks the request "Needs you", and you pick a source in the app.
 
+**When the internet is down** (slskd isn't logged in to Soulseek), Crate starts no searches, pauses the download
+timeouts, and asks peers again for transfers the outage broke off once it's back. None of that uses up a request's
+searches in step 7.
+
 **Albums MusicBrainz doesn't have yet** (new and small releases often take weeks to appear):
 
 - Crate takes the tracklist from **Deezer** or **Apple Music** instead, then from **Discogs** if you've set a token

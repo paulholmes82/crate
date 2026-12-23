@@ -25,6 +25,15 @@ class Slskd:
             raise SlskdError(f"{method} {path} -> {r.status_code}: {r.text[:200]}")
         return r
 
+    async def connected(self) -> bool:
+        """Is slskd logged in to the Soulseek network? False when the internet (or Soulseek) is down, and when
+        slskd itself can't be reached."""
+        try:
+            s = (await self._req("GET", "/server")).json()
+        except (SlskdError, httpx.HTTPError, ValueError):
+            return False
+        return bool(s.get("isLoggedIn")) or "LoggedIn" in str(s.get("state", ""))
+
     async def search(self, text: str, timeout_s: int = 45) -> list[dict]:
         """Run a search and return its responses (one per user)."""
         r = await self._req("POST", "/searches", json={

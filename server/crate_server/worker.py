@@ -59,6 +59,10 @@ class Worker:
         self.catalogs = None  # set by the API: Deezer, Apple Music and Discogs, for albums MusicBrainz lacks
         self._last_recheck = 0.0
         self._backoff: dict[int, tuple[float, int]] = {}  # job id -> (skip until, errors in a row)
+        self._online = True          # slskd logged in to Soulseek (false while the internet is down)
+        self._online_since = 0.0     # when it last came back: download timeouts count from here
+        self._told_offline: set[int] = set()  # requests already told they're waiting for the connection
+        self._requeued: set[int] = set()      # downloads asked for again after this outage (once each)
 
     # ------------------------------------------------------------------ loop
     def recover(self) -> None:
@@ -82,8 +86,35 @@ class Worker:
                     log.exception("re-checking MusicBrainz failed")
             await asyncio.sleep(self.s.poll_interval_s)
 
+    async def check_online(self) -> bool:
+        """Asks slskd whether it's logged in to Soulseek. When the house internet is down, searches would find
+        nothing and downloads would look stalled, so Crate waits instead, and none of it uses up a try."""
+        connected = getattr(self.slskd, "connected", None)
+        if connected is None:
+            return True
+        try:
+            ok = bool(await connected())
+        except Exception:
+            ok = False
+        if ok and not self._online:
+            self._online_since = self.clock()
+            self._told_offline.clear()
+            log.info("Soulseek is back")
+        elif not ok and self._online:
+            self._requeued.clear()
+            log.warning("Soulseek is offline (no internet?): pausing searches and download timeouts")
+        self._online = ok
+        return ok
+
     async def tick(self) -> None:
+        online = await self.check_online()
         for job in self.db.jobs_due(self.clock()):
+            if not online:
+                if job["id"] not in self._told_offline:
+                    self._told_offline.add(job["id"])
+                    self.db.log(job["id"], "Soulseek is offline (is the internet down?); "
+                                           "waiting to search until it's back")
+                continue
             await self._guarded(job["id"], self.start_round, retry_in=300)
         for job in self.db.jobs(D.DOWNLOADING):
             await self._guarded(job["id"], self.poll)
@@ -191,6 +222,12 @@ class Worker:
                 m = merged.setdefault(r["username"], {**r, "files": []})
                 have = {f["filename"] for f in m["files"]}
                 m["files"].extend(f for f in r.get("files") or [] if f["filename"] not in have)
+
+        if not merged and not await self.check_online():
+            # The connection dropped during the search: that "nothing found" says nothing about the album.
+            self.db.update_job(job_id, status=D.QUEUED, next_attempt_at=self.clock() + 60)
+            self.db.log(job_id, "Soulseek went offline during the search; searching again once it's back")
+            return
 
         has_progress = bool(self.db.downloads(job_id, status="done"))
         if job["source"] == "soulseek":
@@ -353,7 +390,7 @@ class Worker:
                     continue
                 t = transfers.get(d["filename"])
                 if t is None:
-                    if now - d["started_at"] > 120:
+                    if self._online and now - max(d["started_at"], self._online_since) > 120:
                         ended.append((d, "transfer vanished from slskd"))
                     continue
                 state = str(t.get("state", ""))
@@ -364,6 +401,16 @@ class Worker:
                 self.db.update_download(d["id"], **fields)
                 if "Succeeded" in state:
                     succeeded.append(d)
+                elif state.startswith("Completed") and d["id"] not in self._requeued \
+                        and self._outage_casualty(state, now):
+                    # Errored because the connection dropped, not because of the peer: wait for Soulseek, then
+                    # ask the same peer again (their copy was good enough to start with).
+                    if self._online:
+                        self._requeued.add(d["id"])
+                        await self.slskd.enqueue(username, [(d["filename"], d["size"])])
+                        self.db.update_download(d["id"], state="Requeued", started_at=now, progress_at=now)
+                        self.db.log(job_id, f"{username}: a transfer broke off while Soulseek was offline; "
+                                            f"asked {username} for it again")
                 elif state.startswith("Completed"):
                     ended.append((d, f"transfer ended: {state}"))
         # Check finished files before cancelling anything, so nothing good is thrown away
@@ -374,15 +421,16 @@ class Worker:
             if self.db.download(d["id"])["status"] == "active":
                 await self.fail_source(job_id, d["candidate_id"], reason)
 
-        # Source-level watchdog: is each active source actually delivering?
-        for cid in {d["candidate_id"] for d in self.db.downloads(job_id, status="active")}:
+        # Source-level watchdog: is each active source actually delivering? Not while Soulseek is offline (nothing
+        # can arrive), and after it's back the clocks restart, so peers get the same grace as a fresh download.
+        for cid in {d["candidate_id"] for d in self.db.downloads(job_id, status="active")} if self._online else ():
             rows = self.db.downloads(job_id, candidate_id=cid)
-            started = min(r["started_at"] for r in rows)
+            started = max(min(r["started_at"] for r in rows), self._online_since)
             if not any(r["bytes"] for r in rows):
                 if now - started > self.s.queue_timeout_min * 60:
                     await self.fail_source(job_id, cid, f"nothing arrived after {self.s.queue_timeout_min:g} min "
                                                         f"(stuck in their queue or unreachable)")
-            elif now - max(r["progress_at"] for r in rows) > self.s.stall_timeout_min * 60:
+            elif now - max(max(r["progress_at"] for r in rows), self._online_since) > self.s.stall_timeout_min * 60:
                 await self.fail_source(job_id, cid, f"stalled for {self.s.stall_timeout_min:g} min")
 
         # Sources that have finished everything they were asked for are used up
@@ -392,6 +440,12 @@ class Worker:
 
         if not self.db.downloads(job_id, status="active"):
             await self.next_source(job_id)
+
+    def _outage_casualty(self, state: str, now: float) -> bool:
+        """A transfer that errored or timed out during an outage, or in the few minutes after it."""
+        if not any(w in state for w in ("Errored", "TimedOut")):
+            return False
+        return not self._online or now - self._online_since < self.s.queue_timeout_min * 60
 
     async def on_downloaded(self, job_id: int, did: int) -> None:
         d = self.db.download(did)

@@ -13,7 +13,8 @@ Releases page → Settings → Check for update).
 | **0.7** | Album pages, and albums MusicBrainz doesn't have | Nothing (a Discogs token is optional) | **Done** (app 0.7.0) |
 | **0.8** | New releases from your artists, and Picks polish | Nothing | **Done** (app 0.8.0) |
 | **0.8.1** | Plex: scan on import, Play in Plexamp | A Plex token in Crate's `.env` | Built, waiting for the token |
-| **0.8.2** | Pause searching while the internet is down | Nothing | |
+| **0.8.2** | Pause searching while the internet is down | Nothing | **Built** (server only) |
+| **0.8.3** | A now-playing widget on the phone's home screen | The Plex token (as 0.8.1) | |
 | **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing | |
 | **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
 | **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
@@ -141,9 +142,23 @@ newsletters sent on the same date would share one.
 
 ## 0.8.2: Pause searching while the internet is down
 
-Added 23 Dec 2026, after the house internet went down on the 17th. When slskd and MusicBrainz are both unreachable,
-Crate waits for the connection to come back instead of running searches that fail, and those attempts don't use up
-a request's tries (6 over about 11½ days).
+Added 23 Dec 2026, after the house internet went down on the 17th. Crate asks slskd whether it's logged in to
+Soulseek on every pass. While it isn't:
+
+- no searches start, and the request says it's waiting ("Soulseek is offline (is the internet down?)");
+- a search that comes back empty because the connection dropped part-way is searched again, not counted;
+- download timeouts are paused, and start afresh once Soulseek is back;
+- transfers that broke off because of the outage are asked for again from the same peer (once per file).
+
+None of it uses up a request's tries (6 over about 11½ days). MusicBrainz being unreachable already retried without
+using a try.
+
+## 0.8.3: Now-playing widget
+
+Added 23 Dec 2026. An Android home-screen widget: the cover, track, artist and player of what's playing on Plex,
+with previous, play/pause and next buttons that work from the widget itself. Crate's server talks to Plex (it holds
+the token), so the phone needs nothing new. Below it, what Crate is downloading (replacing the "what's downloading"
+widget idea). Built with Glance; it refreshes while the screen is on and something is playing.
 
 ## 0.9: Artist pages, library upgrades, and Share to Crate
 
@@ -207,4 +222,3 @@ Added 23 Dec 2026:
 
 - Spectral "fake FLAC" detection: reject FLACs that were converted from MP3, like any other bad file.
 - Per-request format preference (FLAC only / MP3 OK).
-- A home-screen widget showing what's downloading.
