@@ -46,6 +46,12 @@ searches in step 7.
 
 - **Requests:** everything you've asked for, grouped (Needs you · In progress · Waiting · In library · Not found), with
   live progress. The tab shows a badge when something needs you.
+- **Artist pages:** tap the artist on an album page (or the track on the Now playing widget) for their albums and
+  EPs, newest first, with what you have marked and **Get the N you don't have**.
+- **Share to Crate:** share a Spotify, Apple Music, Bandcamp, Deezer, Tidal or YouTube link to Crate and it opens
+  that album's page.
+- **Upgrades** (Settings → Library): albums you only have as MP3, and albums missing tracks, most played first,
+  each with **Get FLAC** / **Get the rest**. The old copy is moved to `.crate-replaced` in the library, not deleted.
 - **Find:** search MusicBrainz, then tap **Get**. The filter chips narrow it: Albums / EPs / Singles, Studio only,
   where to search (artist or album title) and a year or year range. Typing a year ("hammock 2026") also works.
   Albums you already have show **In library**; albums you've already asked for show their status, and tapping one
