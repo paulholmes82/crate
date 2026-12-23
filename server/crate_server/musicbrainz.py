@@ -230,11 +230,13 @@ class MusicBrainz:
 
     async def artist_release_groups(self, artist_id: str, types: str = "album|ep",
                                     background: bool = False) -> list[dict]:
-        """Every release group of an artist's, of these types (MusicBrainz's browse, 100 at a time, up to 400)."""
+        """Every release group of an artist's, of these types (MusicBrainz's browse, 100 at a time, up to 400).
+        Bootleg-only release groups are left out, as on MusicBrainz's own artist pages."""
         out: list[dict] = []
         while len(out) < 400:
             data = await self._get("/release-group", {"artist": artist_id, "type": types, "limit": 100,
-                                                      "offset": len(out), "inc": "artist-credits"},
+                                                      "offset": len(out), "inc": "artist-credits",
+                                                      "release-group-status": "website-default"},
                                    background=background)
             page = data.get("release-groups", [])
             out.extend(page)

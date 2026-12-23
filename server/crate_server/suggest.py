@@ -155,6 +155,7 @@ class Suggester:
         scores: dict[str, float] = defaultdict(float)
         because: dict[str, list[str]] = defaultdict(list)
         cand: dict[str, dict] = {}
+        best_score: dict[str, float] = defaultdict(float)
         for k in seeds:
             mbid = self._mbid(k)
             if not mbid:
@@ -171,8 +172,24 @@ class Suggester:
                     continue
                 cand.setdefault(sk, a)
                 scores[sk] += (a.get("score") or 0) / best
+                best_score[sk] = max(best_score[sk], (a.get("score") or 0) / best)
                 because[sk].append(k)
-        ranked = sorted(scores, key=lambda sk: (-len(because[sk]), -scores[sk]))
+        # Take turns: each seed in order (loved-track artists first) offers its most similar artist not yet
+        # taken, so one mainstream favourite can't fill the issue. Artists similar to several seeds rank higher
+        # within a seed's list, but only a little: that's mostly a sign of a popular artist.
+        per_seed: dict[str, list[str]] = defaultdict(list)
+        for sk in sorted(scores, key=lambda sk: -(best_score[sk] + 0.1 * (len(because[sk]) - 1))):
+            for k in because[sk]:
+                per_seed[k].append(sk)
+        ranked, taken = [], set()
+        while any(per_seed.values()):
+            for k in seeds:
+                while per_seed.get(k):
+                    sk = per_seed[k].pop(0)
+                    if sk not in taken:
+                        taken.add(sk)
+                        ranked.append(sk)
+                        break
         out = []
         for sk in ranked:
             if len(out) >= NEW_ARTISTS:

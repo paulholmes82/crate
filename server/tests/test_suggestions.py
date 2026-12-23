@@ -282,7 +282,7 @@ def test_favourites_from_tracks_you_rate_highly():
                                  "4 studio albums.")
 
 
-def test_artists_similar_to_several_favourites_come_first():
+def test_loved_track_artists_take_turns_first():
     s, picks, n = for_you_setup({
         "ar-hammock": [{"artist_mbid": "ar-leaf", "name": "The Album Leaf", "score": 900},
                        {"artist_mbid": "ar-mogwai", "name": "Mogwai", "score": 300}],
