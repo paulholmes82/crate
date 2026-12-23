@@ -52,6 +52,10 @@ class DB:
             "source": "TEXT",
             # For albums not on MusicBrainz: when it was last checked again
             "mb_checked_at": "REAL",
+            # Library upgrades (0.9): the album folder this replaces once filed, and the formats it may come in
+            # (e.g. "flac"; NULL: the usual CRATE_FORMATS)
+            "upgrade_of": "TEXT",
+            "formats": "TEXT",
         })
         self.clock = clock
 

@@ -8,6 +8,7 @@ import hmac
 import json
 import logging
 import urllib.parse
+from pathlib import Path
 
 import httpx
 from contextlib import asynccontextmanager
@@ -27,6 +28,7 @@ from .picks import WEEK, Picks
 from .plex import Plex
 from .plexcheck import PlexChecks
 from .share import Share
+from .upgrades import Upgrades
 from .watch import Watcher
 from .musicbrainz import MusicBrainz
 from .notify import Devices, Notifier
@@ -71,6 +73,11 @@ class NewRequest(BaseModel):
 
 class ManyRequests(BaseModel):
     requests: list[NewRequest]
+
+
+class UpgradeRequest(BaseModel):
+    path: str              # the album folder, as the library index has it
+    want: str = "flac"     # "flac" (a lossless copy) or "complete" (the whole album again, to fill gaps)
 
 
 class Shared(BaseModel):
@@ -145,6 +152,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.plex = Plex(s.plex_url, s.plex_token, s.import_dir, s.plex_music_dir, s.plexamp_link)
         if getattr(worker, "plex_checks", None) is None:
             worker.plex_checks = PlexChecks(worker.db, worker.plex, worker.notifier, link=worker._link)
+        if getattr(worker, "upgrades", None) is None:
+            worker.upgrades = Upgrades(worker.db, worker.mb, worker.library, worker.plex)
         if getattr(worker, "share", None) is None:
             worker.share = Share(itunes_country=s.itunes_country)
         if getattr(worker, "artists", None) is None:
@@ -161,6 +170,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             tasks.append(asyncio.create_task(worker.picks.run_forever(worker.mb, worker.catalogs)))
         if start_worker and s.watch_enabled:
             tasks.append(asyncio.create_task(worker.watcher.run_forever()))
+        if start_worker and worker.mb is not None:
+            tasks.append(asyncio.create_task(worker.upgrades.run_forever()))
         yield
         for t in tasks:
             t.cancel()
@@ -466,6 +477,9 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
                 sessions = await p.now_playing(art_size=max(64, min(art, 800)))
             except (httpx.HTTPError, ValueError):
                 error = "Can't reach Plex"
+        for x in sessions:
+            x["upgrade"] = upgrade_offer(w, x.pop("file", None))
+            x.pop("codec", None)
         downloading = [{"id": j["id"], "artist": j["artist"], "album": j["album"],
                         "tracks_done": j["tracks_done"], "tracks_total": j["tracks_total"]}
                        for j in (job_summary(w.db, r) for r in w.db.jobs(D.DOWNLOADING))]
@@ -474,6 +488,25 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         live = bool(p and p.enabled and p.last_webhook_at and w.clock() - p.last_webhook_at < 86400)
         return {"enabled": bool(p and p.enabled), "error": error, "sessions": sessions, "downloading": downloading,
                 "live": live}
+
+    def upgrade_offer(w: Worker, file: str | None) -> dict | None:
+        """For what's playing: {"want": "flac"|"complete", "path"} when the album in the library is lossy or missing
+        tracks, with the request if one's open; None when there's nothing to offer (or Plex's path isn't Crate's)."""
+        if not file or not w.library:
+            return None
+        folder = Path(file).parent
+        a = w.library.album_at(str(folder)) or w.library.album_at(str(folder.parent))  # tracks may be in CD 01/
+        if not a:
+            return None
+        if a["lossless"] == 0:
+            want = "flac"
+        else:
+            m = w.db.c.execute("SELECT min_tracks FROM library_mb WHERE path=?", (a["path"],)).fetchone()
+            if not (m and m[0] and a["tracks"] is not None and a["tracks"] < m[0]):
+                return None
+            want = "complete"
+        asked = w.upgrades._open_upgrades().get(a["path"], {}) if getattr(w, "upgrades", None) else {}
+        return {"want": want, "path": a["path"], **asked}
 
     def webhook_key() -> str:
         """The webhook's ?key=, made from the API token (Plex can't send Crate's Authorization header)."""
@@ -547,6 +580,22 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             return {"ok": True, "via": await p.command(player_id, command)}
         except LookupError as e:
             raise HTTPException(502, str(e))
+
+    @app.get("/library/upgrades", dependencies=[Depends(auth)])
+    async def library_upgrades(w: Worker = Depends(W)):
+        """Albums only in a lossy format, and albums missing tracks (from MusicBrainz, checked in the background),
+        most played in Plex first."""
+        return await w.upgrades.list()
+
+    @app.post("/library/upgrade", dependencies=[Depends(auth)], status_code=201)
+    def library_upgrade(req: UpgradeRequest, w: Worker = Depends(W)):
+        try:
+            job, new = w.upgrades.request(req.path, req.want)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return {**job_summary(w.db, w.db.job(job["id"])), "new": new}
 
     @app.get("/library/status", dependencies=[Depends(auth)])
     def library_status(w: Worker = Depends(W)):

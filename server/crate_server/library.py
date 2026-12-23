@@ -16,6 +16,7 @@ import os
 import re
 import time
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,6 +35,11 @@ CREATE INDEX IF NOT EXISTS ix_lib_key ON library_keys(key);
 CREATE INDEX IF NOT EXISTS ix_lib_key_path ON library_keys(path);
 CREATE TABLE IF NOT EXISTS settings_kv(k TEXT PRIMARY KEY, v TEXT);
 """
+# Added in 0.9 for library upgrades: how many tracks, the most common format, and whether that format is lossless.
+# Adding them makes the next scan read every album again (once), as the first scan did.
+COLUMNS = {"tracks": "INTEGER", "fmt": "TEXT", "lossless": "INTEGER"}
+INDEX_VERSION = "2"
+LOSSLESS = {"flac", "alac", "wav", "aif", "aiff", "ape", "wv"}
 
 _DASHES = dict.fromkeys(map(ord, "‐‑‒–—―−"), "-")
 _BRACKETS = re.compile(r"\s*[\(\[\{][^\)\]\}]*[\)\]\}]")
@@ -85,6 +91,15 @@ def _first(tags, *names) -> str | None:
     return None
 
 
+def _format(path: Path, f) -> str:
+    """flac, mp3, ... and for .m4a, alac (lossless) or aac, from the file's codec."""
+    ext = path.suffix.lower().lstrip(".")
+    if ext in ("m4a", "mp4"):
+        codec = str(getattr(getattr(f, "info", None), "codec", "") or "").lower()
+        return "alac" if codec.startswith("alac") else "aac"
+    return ext
+
+
 def read_tags(path: Path) -> dict:
     import mutagen
 
@@ -95,6 +110,7 @@ def read_tags(path: Path) -> dict:
         return {}
     tags = getattr(f, "tags", None) if f else None
     return {
+        "fmt": _format(path, f),
         "artist": _first(tags, "albumartist", "album_artist", "album artist", "TPE2", "aART")
         or _first(tags, "artist", "TPE1", "\xa9ART"),
         "track_artist": _first(tags, "artist", "TPE1", "\xa9ART"),
@@ -129,6 +145,9 @@ class Album:
     rg_mbid: str | None = None
     keys: set[str] = field(default_factory=set)
     has_audio: bool = True
+    tracks: int | None = None
+    fmt: str | None = None
+    lossless: bool | None = None
 
 
 def folder_mtime(folder: Path) -> float:
@@ -150,15 +169,21 @@ def album_folders(root: Path) -> list[Path]:
 
 def read_album(folder: Path, root: Path) -> Album:
     files = _audio_in(folder)
-    if not files:
-        for d in _subdirs(folder):  # CD 01, CD 02, ...
-            files = _audio_in(d)
-            if files:
-                break
+    every = list(files)
+    for d in _subdirs(folder):  # CD 01, CD 02, ...
+        inside = _audio_in(d)
+        every.extend(inside)
+        files = files or inside
     if not files:
         return Album(str(folder), folder_mtime(folder), has_audio=False)
     t = read_tags(files[0])
-    a = Album(str(folder), folder_mtime(folder), t.get("artist"), t.get("album"), t.get("year"), t.get("rg_mbid"))
+    exts = Counter(p.suffix.lower() for p in every)
+    common = exts.most_common(1)[0][0].lstrip(".")
+    fmt = t.get("fmt") if t.get("fmt") and Path(files[0]).suffix.lower() == "." + common else common
+    if fmt in ("m4a", "mp4"):
+        fmt = "aac"
+    a = Album(str(folder), folder_mtime(folder), t.get("artist"), t.get("album"), t.get("year"), t.get("rg_mbid"),
+              tracks=len(every), fmt=fmt, lossless=fmt in LOSSLESS)
     rel = folder.relative_to(root).parts
     folder_artist = rel[0]
     folder_album = re.sub(r"\s*\(\d{4}\)\s*$", "", rel[1]) if len(rel) > 1 else None
@@ -178,6 +203,10 @@ class Library:
     def __init__(self, db, root: str, scan_hours: float = 24, clock=time.time):
         self.c = db.c
         self.c.executescript(SCHEMA)
+        have = {r[1] for r in self.c.execute("PRAGMA table_info(library)")}
+        for name, kind in COLUMNS.items():
+            if name not in have:
+                self.c.execute(f"ALTER TABLE library ADD COLUMN {name} {kind}")
         self.root = Path(root)
         self.scan_hours = scan_hours
         self.clock = clock
@@ -249,6 +278,7 @@ class Library:
 
         on_disk = await asyncio.to_thread(listing)
         known = dict(self.c.execute("SELECT path, mtime FROM library").fetchall())
+        full = full or self._kv("library_index_version") != INDEX_VERSION  # new columns: read everything once
         if not on_disk:
             # An unmounted drive looks like an empty library: never wipe the index because of it.
             raise RuntimeError(f"No albums found in {self.root}. Is the drive mounted?")
@@ -264,6 +294,7 @@ class Library:
         for p in gone:
             self._remove(p)
         self._set_kv("library_last_scan", str(self.clock()))
+        self._set_kv("library_index_version", INDEX_VERSION)
         result = {"albums": len(on_disk), "read": len(changed), "removed": len(gone),
                   "seconds": round(self.clock() - started, 1)}
         log.info("library scan: %s", result)
@@ -277,17 +308,27 @@ class Library:
         self.c.execute("BEGIN")
         try:
             self.c.execute(
-                "INSERT INTO library(path, mtime, artist, album, year, rg_mbid, scanned_at, has_audio) "
-                "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, artist=excluded.artist, "
-                "album=excluded.album, year=excluded.year, rg_mbid=excluded.rg_mbid, scanned_at=excluded.scanned_at, "
-                "has_audio=excluded.has_audio",
-                (a.path, a.mtime, a.artist, a.album, a.year, a.rg_mbid, self.clock(), int(a.has_audio)))
+                "INSERT INTO library(path, mtime, artist, album, year, rg_mbid, scanned_at, has_audio, tracks, fmt, "
+                "lossless) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, "
+                "artist=excluded.artist, album=excluded.album, year=excluded.year, rg_mbid=excluded.rg_mbid, "
+                "scanned_at=excluded.scanned_at, has_audio=excluded.has_audio, tracks=excluded.tracks, "
+                "fmt=excluded.fmt, lossless=excluded.lossless",
+                (a.path, a.mtime, a.artist, a.album, a.year, a.rg_mbid, self.clock(), int(a.has_audio), a.tracks,
+                 a.fmt, None if a.lossless is None else int(a.lossless)))
             self.c.execute("DELETE FROM library_keys WHERE path=?", (a.path,))
             self.c.executemany("INSERT INTO library_keys(key, path) VALUES(?, ?)", [(k, a.path) for k in a.keys])
             self.c.execute("COMMIT")
         except Exception:
             self.c.execute("ROLLBACK")
             raise
+
+    def forget(self, path: str) -> None:
+        """An album folder that's gone (an upgrade moved the old copy away)."""
+        self._remove(str(path))
+
+    def album_at(self, path: str) -> dict | None:
+        r = self.c.execute("SELECT * FROM library WHERE path=? AND has_audio=1", (str(path),)).fetchone()
+        return dict(r) if r else None
 
     def _remove(self, path: str) -> None:
         self.c.execute("DELETE FROM library WHERE path=?", (path,))

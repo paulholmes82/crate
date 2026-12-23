@@ -147,6 +147,45 @@ data class ShareResult(
 @Serializable
 data class SharedText(val text: String)
 
+@Serializable
+data class UpgradeOffer(
+    val want: String,
+    val path: String,
+    @SerialName("request_id") val requestId: Int? = null,
+    @SerialName("request_status") val requestStatus: String? = null,
+)
+
+/** GET /library/upgrades: albums only in a lossy format, and albums missing tracks, most played first. */
+@Serializable
+data class LibraryUpgrades(
+    val lossy: List<UpgradeItem> = emptyList(),
+    val incomplete: List<UpgradeItem> = emptyList(),
+    /** Albums checked against MusicBrainz for missing tracks so far, and still to check. */
+    val checked: Int = 0,
+    @SerialName("to_check") val toCheck: Int = 0,
+    /** Albums the library scan hasn't counted yet (straight after updating to 0.9). */
+    val unread: Int = 0,
+)
+
+@Serializable
+data class UpgradeItem(
+    val path: String,
+    val artist: String? = null,
+    val album: String? = null,
+    val year: String? = null,
+    @SerialName("rg_mbid") val rgMbid: String? = null,
+    val tracks: Int? = null,
+    val fmt: String? = null,
+    val plays: Int = 0,
+    val expected: Int? = null,
+    val missing: Int? = null,
+    @SerialName("request_id") val requestId: Int? = null,
+    @SerialName("request_status") val requestStatus: String? = null,
+)
+
+@Serializable
+data class UpgradeAsk(val path: String, val want: String)
+
 /** One of the weekly newsletter's recommendations. */
 @Serializable
 data class AlbumTrack(val disc: Int = 1, val number: Int = 0, val title: String = "",
@@ -270,6 +309,8 @@ data class PlexSession(
     @SerialName("player_id") val playerId: String,
     /** The cover as a data: URL (so the widget needs no Plex token), or null. */
     val art: String? = null,
+    /** The library has this album only as MP3 ("flac") or missing tracks ("complete"). */
+    val upgrade: UpgradeOffer? = null,
 ) {
     val playing: Boolean get() = state == "playing" || state == "buffering"
 }
@@ -564,6 +605,8 @@ class Api(private val prefs: Prefs) {
     suspend fun create(album: Album): Job =
         post("requests", json.encodeToString(NewRequest(album.id.ifBlank { null }, album.artist, album.title)))
     suspend fun createByMbid(mbid: String): Job = post("requests", json.encodeToString(NewRequest(mbid)))
+    suspend fun upgrades(): LibraryUpgrades = get("library/upgrades")
+    suspend fun upgrade(path: String, want: String): Job = post("library/upgrade", json.encodeToString(UpgradeAsk(path, want)))
     suspend fun share(text: String): ShareResult = post("share", json.encodeToString(SharedText(text)))
     suspend fun createMany(albums: List<Album>): ManyResult = post("requests/many", json.encodeToString(
         ManyRequests(albums.map { NewRequest(it.id.ifBlank { null }, it.artist, it.title) })))

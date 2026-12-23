@@ -52,7 +52,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifier = Modifier,
+                   onUpgrades: () -> Unit = {}) {
     var url by remember { mutableStateOf(prefs.serverUrl.ifBlank { "http://" }) }
     var token by remember { mutableStateOf(prefs.token) }
     var showToken by remember { mutableStateOf(false) }
@@ -127,7 +128,7 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
 
         NotificationsCard(api)
 
-        LibraryCard(api)
+        LibraryCard(api, onUpgrades)
         PlexCard(api)
 
         NewReleasesCard(api)
@@ -205,7 +206,7 @@ private fun NotificationsCard(api: Api) {
 
 /** "1,540 albums, scanned 2 h ago", with Rescan. Polls while a scan runs. */
 @Composable
-private fun LibraryCard(api: Api) {
+private fun LibraryCard(api: Api, onUpgrades: () -> Unit) {
     var st by remember { mutableStateOf<LibraryStatus?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableStateOf(0) }
@@ -235,6 +236,7 @@ private fun LibraryCard(api: Api) {
                 try { st = api.rescanLibrary(); tick++ } catch (e: Exception) { error = e.message }
             }
         }) { Text("Rescan now") }
+        OutlinedButton(onClick = onUpgrades) { Text("Upgrades: MP3s and missing tracks") }
     }
 }
 

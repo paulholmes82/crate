@@ -240,6 +240,18 @@ class MusicBrainz:
                 break
         return out
 
+    async def release_track_counts(self, rg_id: str) -> list[tuple[str, int]]:
+        """(status, audio track count) for each release in a release group, for spotting incomplete albums.
+        Background work: the app's requests go first."""
+        data = await self._get("/release", {"release-group": rg_id, "inc": "media", "limit": 100}, background=True)
+        out = []
+        for r in data.get("releases", []):
+            n = sum(int(m.get("track-count") or 0) for m in r.get("media", [])
+                    if m.get("format") not in NON_AUDIO_MEDIA)
+            if n:
+                out.append((r.get("status") or "", n))
+        return out
+
     async def close(self) -> None:
         await self.http.aclose()
 

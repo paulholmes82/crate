@@ -149,6 +149,29 @@ class Worker:
     def _release(self, job, release_id: str) -> Release:
         return next(r for r in self._releases(job) if r.id == release_id)
 
+    def _formats(self, job) -> list[str]:
+        """The formats this request may come in: an upgrade's own (e.g. FLAC only), else CRATE_FORMATS."""
+        own = job["formats"] if "formats" in job.keys() else None
+        return [f.strip().lower() for f in own.split(",") if f.strip()] if own else self.s.format_prefs
+
+    def _retire(self, old: Path) -> Path | None:
+        """Moves an upgraded album's old copy to <library>/.crate-replaced/ (never deletes it). Only folders inside
+        the library are moved. Returns where it went, or None if there was nothing to move."""
+        root = Path(self.s.import_dir).resolve()
+        try:
+            rel = old.resolve().relative_to(root)
+        except ValueError:
+            log.warning("not moving %s: it isn't inside the library", old)
+            return None
+        if not old.is_dir() or not rel.parts or rel.parts[0] == ".crate-replaced":
+            return None
+        target = root / ".crate-replaced" / rel
+        if target.exists():
+            target = target.with_name(f"{target.name} ({int(self.clock())})")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(old), str(target))
+        return target
+
     def _link(self, job_id: int) -> str:
         return f"crate://request/{job_id}"  # opens the request in the Crate app
 
@@ -238,7 +261,7 @@ class Worker:
         has_progress = bool(self.db.downloads(job_id, status="done"))
         if job["source"] == "soulseek":
             return await self._loose_round(job, list(merged.values()), has_progress)
-        cands = rank(self._releases(job), list(merged.values()), self.s.format_prefs,
+        cands = rank(self._releases(job), list(merged.values()), self._formats(job),
                      self.s.min_mp3_bitrate, self.s.duration_tolerance_s)[:30]
         self.db.add_candidates(job_id, job["round"], cands)
         if not cands:
@@ -279,7 +302,7 @@ class Worker:
     async def _loose_round(self, job, responses: list[dict], has_progress: bool) -> None:
         """No tracklist anywhere: rank folders on their names and shape, and ask you to pick."""
         job_id = job["id"]
-        cands, rels = rank_loose(job["artist"], job["album"], responses, self.s.format_prefs,
+        cands, rels = rank_loose(job["artist"], job["album"], responses, self._formats(job),
                                  self.s.min_mp3_bitrate)
         cands, rels = cands[:30], rels[:30]
         known = {r.id: r for r in self._releases(job)}
@@ -526,6 +549,12 @@ class Worker:
                                 f"getting them again")
             return await self.next_source(job_id)
 
+        old = job["upgrade_of"] if "upgrade_of" in job.keys() else None
+        moved = await asyncio.to_thread(self._retire, Path(old)) if old else None
+        if moved:
+            self.db.log(job_id, f"moved the old copy to {moved}")
+            if self.library:
+                self.library.forget(old)
         filed = await asyncio.to_thread(self._file, plan, dest, release, job["rg_mbid"], discs, job["release_date"])
         for did, target in filed:
             self.db.update_download(did, local_path=str(target))
@@ -535,6 +564,8 @@ class Worker:
                 await self.library.index_folder(dest)
             except Exception:
                 log.exception("couldn't add %s to the library index", dest)
+        if moved and self.plex and self.plex.enabled and Path(old) != dest:
+            await self.plex.scan(str(Path(old).parent))  # so Plex lets go of the old copy
         if self.plex and self.plex.enabled and await self.plex.scan(str(dest)):
             self.db.log(job_id, "asked Plex to scan it")
             if self.plex_checks:
@@ -542,7 +573,8 @@ class Worker:
         self.db.update_job(job_id, status=D.IMPORTED, reason=None)
         self.db.log(job_id, f"complete: {len(release.tracks)} tracks filed in {dest}")
         await self.notifier.send(f"Got it: {artist} – {album}",
-                                 f"{len(release.tracks)} tracks checked, tagged and in your library.",
+                                 f"{len(release.tracks)} tracks checked, tagged and in your library."
+                                 + (" The old copy is in .crate-replaced." if moved else ""),
                                  tags=["white_check_mark"], click=self._link(job_id), priority=2,
                                  kind="imported", job=self.db.job(job_id))
 

@@ -91,6 +91,10 @@ def test_scan_finds_albums_by_id_or_by_name(tmp_path):
     assert lib.match("rg-x", "Bjork", "Debut") == "name"        # unaccented, a different MBID
     assert lib.match("rg-x", "Interpol", "Turn On the Bright Lights") is None
     assert lib.match(None, "Hammock", "Universalis") is None
+    fmt = {r["album"]: (r["fmt"], r["lossless"], r["tracks"]) for r in lib.c.execute("SELECT * FROM library")}
+    assert fmt["Debut"] == ("aac", 0, 1)            # a real .m4a, told apart from ALAC by its codec
+    assert fmt["Louden Up Now"] == ("mp3", 0, 1)
+    assert fmt["Antics (Special Edition Disc 1)"] == ("flac", 1, 2)  # CD 01 and CD 02
 
 
 @needs_ffmpeg

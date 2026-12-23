@@ -70,6 +70,9 @@ class ArtistScreenTest {
         rule.onNodeWithText("US ambient duo · US").assertIsDisplayed()
         rule.onNodeWithText("You have 1 of 3 studio albums").assertIsDisplayed()
         assertTrue(rule.onAllNodes(hasText("Silencia")).fetchSemanticsNodes().isEmpty())  // EPs only with + EPs
+        rule.onNodeWithText("+ EPs").performClick()
+        waitFor("Silencia")
+        rule.onNodeWithText("Albums").performClick()
 
         rule.onNodeWithText("Get the 1 you don't have").performClick()
         rule.onNodeWithText("Get 1 album?").assertIsDisplayed()

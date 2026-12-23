@@ -18,7 +18,7 @@ from email.parser import BytesParser
 
 import httpx
 
-from .library import norm
+from .library import key, norm
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +55,25 @@ class Plex:
         if p == self.crate_dir or p.startswith(self.crate_dir + "/"):
             return self.plex_dir + p[len(self.crate_dir):]
         return p
+
+    def crate_path(self, plex_path: str) -> str:
+        """/Volumes/LaCie/Music/A/B (Plex) -> /music/A/B (Crate)."""
+        p = str(plex_path).rstrip("/")
+        if p == self.plex_dir or p.startswith(self.plex_dir + "/"):
+            return self.crate_dir + p[len(self.plex_dir):]
+        return p
+
+    async def album_plays(self) -> dict[str, int]:
+        """How many times each album has been played in Plex, by library key (artist|album)."""
+        sid = await self.section()
+        if not sid:
+            return {}
+        out: dict[str, int] = {}
+        for m in (await self._get(f"/library/sections/{sid}/all", type=9)).get("Metadata", []):
+            k = key(m.get("parentTitle"), m.get("title"))
+            if k and m.get("viewCount"):
+                out[k] = out.get(k, 0) + int(m["viewCount"])
+        return out
 
     async def machine(self) -> str:
         if not self._machine:
@@ -214,7 +233,11 @@ class Plex:
             if m.get("type") != "track" or not p.get("machineIdentifier"):
                 continue
             thumb = m.get("parentThumb") or m.get("thumb")
+            media = (m.get("Media") or [{}])[0]
+            part = (media.get("Part") or [{}])[0]
             out.append({
+                "file": self.crate_path(part["file"]) if part.get("file") else None,
+                "codec": media.get("audioCodec"),
                 "id": str(m.get("sessionKey") or p["machineIdentifier"]),
                 "title": m.get("title") or "",
                 "artist": m.get("originalTitle") or m.get("grandparentTitle") or "",

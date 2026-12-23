@@ -219,6 +219,12 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | POST | `/notifications/test` | Push a test notification to every registered phone |
 | GET | `/library/status` | Album count, last scan, progress while scanning |
 | POST | `/library/scan` | Rescan now (in the background; only changed folders are re-read) |
+| GET | `/library/upgrades` | Albums only as MP3/AAC, and albums missing tracks, most played in Plex first |
+| POST | `/library/upgrade` | `{path, want: flac\|complete}`: an upgrade request; the old copy goes to `.crate-replaced` |
+| GET | `/artists?name=` | An artist's albums and EPs, marked In library / requested (or `{choose}` if ambiguous) |
+| POST | `/artists/choose` | Which artist a name means, remembered |
+| POST | `/requests/many` | Several requests at once (an artist page's Get the gaps) |
+| POST | `/share` | `{text}`: the album a shared Spotify/Apple Music/Bandcamp/Deezer/Tidal/YouTube link is about |
 | POST | `/picks` | A newsletter issue: `{week: "YYYY-MM-DD", title, picks: [{artist, album, mbid?, blurb?, score?, outlet?, review_url?, release_date?, type?}]}`. Sending the same date and title again replaces that issue (hidden picks stay hidden); missing MBIDs are looked up in the background |
 | GET | `/albums/{id}` | An album page: a MusicBrainz release-group ID, or `deezer:…`, `itunes:…`, `discogs:…`. Tracks, type, date, label, editions, `in_library` and request status. Cached for 3 days |
 | GET | `/albums?artist=&album=` | The same, by name: MusicBrainz first, then the catalogues. 404 when nobody has it |

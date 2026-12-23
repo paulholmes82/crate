@@ -72,6 +72,7 @@ import app.crate.data.Prefs
 import app.crate.ui.CrateTheme
 import app.crate.ui.AlbumScreen
 import app.crate.ui.ArtistScreen
+import app.crate.ui.UpgradesScreen
 import app.crate.ui.DetailScreen
 import app.crate.ui.RequestsScreen
 import app.crate.ui.SearchScreen
@@ -148,6 +149,7 @@ internal object Routes {
     const val PICKS = "picks?week={week}&title={title}"
     const val ALBUM = "album?id={id}&artist={artist}&title={title}"
     const val ARTIST = "artist?name={name}&id={id}"
+    const val UPGRADES = "upgrades"
     fun artist(name: String, id: String? = null) =
         "artist?name=${Uri.encode(name)}" + (if (id != null) "&id=${Uri.encode(id)}" else "")
     fun album(id: String?, artist: String, title: String) =
@@ -248,6 +250,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                 Routes.SEARCH -> TopAppBar(title = { Text("Find music") }, actions = { overflow() })
                 Routes.PICKS -> TopAppBar(title = { Text("Picks") }, actions = { overflow() })
                 Routes.SETTINGS -> TopAppBar(title = { Text("Settings") }, navigationIcon = back)
+                Routes.UPGRADES -> TopAppBar(title = { Text("Upgrades") }, navigationIcon = back)
                 else -> {}
             }
         },
@@ -302,8 +305,12 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                     onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
                     onBack = { nav.popBackStack() }, modifier = Modifier.testTag("screen-artist"))
             }
+            composable(Routes.UPGRADES) {
+                UpgradesScreen(api, onOpenRequest = { id -> nav.navigate(Routes.detail(id)) },
+                    onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } }, modifier = Modifier.testTag("screen-upgrades"))
+            }
             composable(Routes.SETTINGS) {
-                SettingsScreen(prefs, api, onSaved = {
+                SettingsScreen(prefs, api, onUpgrades = { nav.navigate(Routes.UPGRADES) }, onSaved = {
                     say("Connected to Crate"); scope.launch { jobs.refresh() }
                     if (serverSet) Push.start(activity) else serverSet = true // tell the (new) server where to push
                 },

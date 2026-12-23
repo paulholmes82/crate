@@ -113,6 +113,32 @@ class NowPlayingWidgetReceiver : GlanceAppWidgetReceiver() {
 
 val PlayerKey = ActionParameters.Key<String>("player")
 val CommandKey = ActionParameters.Key<String>("command")
+val PathKey = ActionParameters.Key<String>("path")
+val WantKey = ActionParameters.Key<String>("want")
+
+/** "Get the FLAC" / "Get the rest" for what's playing. */
+class UpgradeCommand : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val path = parameters[PathKey] ?: return
+        val want = parameters[WantKey] ?: return
+        val said = try {
+            val job = Api(Prefs(context)).upgrade(path, want)
+            if (want == "flac") "Getting ${job.album} in FLAC" else "Getting the whole of ${job.album}"
+        } catch (e: Exception) {
+            e.message ?: "That didn't work"
+        }
+        Handler(Looper.getMainLooper()).post { Toast.makeText(context, said, Toast.LENGTH_SHORT).show() }
+        NowPlayingWidget().update(context, glanceId)
+    }
+}
+
+/** The widget's line for an upgrade: what it offers, or how the request is going. */
+internal fun upgradeLine(u: app.crate.data.UpgradeOffer): String = when {
+    u.requestId != null && u.want == "flac" -> "↑ FLAC on its way"
+    u.requestId != null -> "↑ The rest is on its way"
+    u.want == "flac" -> "↑ Get the FLAC"
+    else -> "↑ Get the rest of this album"
+}
 
 /** ⏮ ⏯ ⏭: sent to Crate's server, which passes it to Plex. Then the widget refreshes. */
 class PlayerCommand : ActionCallback {
@@ -231,6 +257,14 @@ private fun Playing(first: app.crate.data.PlexSession, d: NowPlaying, onCover: B
         else Control(R.drawable.widget_play, "Play", first.playerId, "play", onCover)
         Spacer(GlanceModifier.width(6.dp))
         Control(R.drawable.widget_next, "Next track", first.playerId, "next", onCover, small = true)
+    }
+    first.upgrade?.let { u ->
+        val action = if (u.requestId == null)
+            actionRunCallback<UpgradeCommand>(actionParametersOf(PathKey to u.path, WantKey to u.want))
+        else actionStartActivity<MainActivity>()
+        Text(upgradeLine(u), maxLines = 1, modifier = GlanceModifier.padding(top = 6.dp).clickable(action),
+            style = TextStyle(color = if (onCover) White else GlanceTheme.colors.primary, fontSize = 12.sp,
+                fontWeight = FontWeight.Bold))
     }
     Downloads(d, onCover)
 }

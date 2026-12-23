@@ -24,9 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -116,10 +114,9 @@ fun ArtistScreen(api: Api, name: String?, id: String?, onAlbum: (Album) -> Unit,
                                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(summary(p.albums), style = MaterialTheme.typography.bodyMedium)
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                Show.entries.forEachIndexed { i, s ->
-                                    SegmentedButton(selected = show == s, onClick = { show = s },
-                                        shape = SegmentedButtonDefaults.itemShape(i, Show.entries.size)) { Text(s.label) }
+                            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Show.entries.forEach { s ->
+                                    FilterChip(selected = show == s, onClick = { show = s }, label = { Text(s.label) })
                                 }
                             }
                             if (missing.isNotEmpty()) Button(enabled = !busy, onClick = { confirm = missing },

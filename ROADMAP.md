@@ -17,7 +17,7 @@ Releases page → Settings → Check for update).
 | **0.8.3** | A now-playing widget on the phone's home screen | The Plex token (as 0.8.1) | **Done** (app 0.8.3) |
 | **0.8.4** | The widget's cover fills the whole widget; sharp buttons | Nothing | **Done** (app 0.8.4) |
 | **0.8.5** | Plex: instant widget updates, and checking imports in Plex | Turning on the webhook (Settings → Plex) | **Built** (app 0.8.5) |
-| **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing | |
+| **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing (one full library rescan, automatic) | **Built** (app 0.9.0) |
 | **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
 | **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
 
@@ -189,6 +189,24 @@ Added 23 Dec 2026 (Paul has Plex Pass).
   already in the library, which 0.9's library upgrades build.
 
 ## 0.9: Artist pages, library upgrades, and Share to Crate
+
+Built 23 Dec 2026. How it turned out:
+
+- **Artist pages:** tap the artist on an album page, or the track on the widget. Albums / + EPs / Everything, and
+  "Get the N you don't have" (studio albums only, with a confirm). Which MusicBrainz artist a name means is worked
+  out from the library's tags first and shared with the weekly new-releases check; if a name could be several
+  artists, the app asks once.
+- **Share to Crate:** checked against the real sites. Apple Music and Deezer are looked up by ID; Spotify by its
+  page titles; YouTube by oEmbed; Bandcamp shows scripts a bot check, so its links use the words shared with them
+  or the link's own names. Tidal is untested live.
+- **Library upgrades:** Settings → Library → Upgrades. The index now records each album's format and track count
+  (the first scan after updating reads every album once). Albums tagged with a MusicBrainz ID are checked in the
+  background, about 2,900 a day at most, for fewer tracks than any official release. Upgrades are FLAC-only
+  requests; the old copy is moved to `<library>/.crate-replaced/`, never deleted (clear it out yourself when
+  happy). Plex's play history for an upgraded album may start again, as Plex sees it as a new album.
+- **Get the FLAC / Get the rest** for what's playing: a line on the widget under the track.
+
+The original plan:
 
 - **Artist pages.** Tap an artist to see their discography with In library and requested marked, and Get the gaps.
 - **Library upgrades.** The library scan also finds albums you only have as MP3 (offering the FLAC) and albums missing
