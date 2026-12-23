@@ -534,9 +534,19 @@ class Api(private val prefs: Prefs) {
     /**
      * Sends the request on the last route that worked, and on the other one if that can't connect.
      * Only connection failures fall through: an answer from the server (even an error) is final.
+     * [route] is Compose state, so it's set here, on the caller's thread (the main one, for screens), never from
+     * the network thread: a write from there while a screen recomposes can break Compose.
      */
     private suspend fun call(method: String, path: String, query: Map<String, String> = emptyMap(),
-                             body: String? = null, only: Route? = null): String = withContext(Dispatchers.IO) {
+                             body: String? = null, only: Route? = null): String {
+        val (used, result) = withContext(Dispatchers.IO) { send(method, path, query, body, only) }
+        if (used != null || only == null) route = used
+        return result.getOrThrow()
+    }
+
+    /** The route that answered (null if none did), and the answer or what went wrong. */
+    private fun send(method: String, path: String, query: Map<String, String>, body: String?,
+                     only: Route?): Pair<Route?, Result<String>> {
         var failure: IOException? = null
         for (r in routes(only)) {
             val req = Request.Builder().url(url(r, path, query))
@@ -562,19 +572,17 @@ class Api(private val prefs: Prefs) {
                 continue
             }
             if (r == Route.Home) homeFailedAt = 0
-            route = r
-            return@withContext when {
-                r == Route.Remote && a.isAccessLogin -> throw ApiException(
-                    "Cloudflare didn't accept the service token. Check the Client ID and Secret in Settings.")
-                a.code in 200..299 -> a.body
-                a.code == 401 -> throw ApiException("The server refused the token. Check Settings.")
-                else -> throw ApiException(detail(a.body) ?: "Server error ${a.code}", a.code)
+            return r to when {
+                r == Route.Remote && a.isAccessLogin -> Result.failure(ApiException(
+                    "Cloudflare didn't accept the service token. Check the Client ID and Secret in Settings."))
+                a.code in 200..299 -> Result.success(a.body)
+                a.code == 401 -> Result.failure(ApiException("The server refused the token. Check Settings."))
+                else -> Result.failure(ApiException(detail(a.body) ?: "Server error ${a.code}", a.code))
             }
         }
-        if (only == null) route = null
-        throw ApiException(
+        return null to Result.failure(ApiException(
             if (prefs.hasRemote) "Can't reach Crate at home or through Cloudflare (${failure?.message ?: "no connection"})"
-            else "Can't reach the Crate server (${failure?.message ?: "no connection"})")
+            else "Can't reach the Crate server (${failure?.message ?: "no connection"})"))
     }
 
     private fun detail(body: String): String? = runCatching {
