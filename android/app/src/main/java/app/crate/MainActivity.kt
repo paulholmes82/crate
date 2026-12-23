@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) incoming = parse(intent)
         val prefs = Prefs(this)
         val api = Api(prefs)
+        app.crate.widget.WidgetRefresh.now(this)  // opening the app also brings the widget up to date
         setContent { CrateTheme { App(prefs, api, incoming) { incoming = null } } }
     }
 

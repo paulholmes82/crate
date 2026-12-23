@@ -137,7 +137,7 @@ class Status:
                           else f"{path} is empty: is the drive mounted?")
         if free < LOW_SPACE_GB * 1024 ** 3:
             return _check(name, "warn", f"Only {_space(free)}")
-        return _check(name, "ok", _space(free).capitalize())
+        return _check(name, "ok", _space(free))
 
     async def _plex(self) -> dict:
         if not self.plex or not self.plex.enabled:

@@ -73,8 +73,11 @@ data class WidgetState(val data: NowPlaying? = null, val error: String? = null, 
 
 object WidgetData {
     suspend fun load(context: Context): WidgetState = try {
-        val d = Api(Prefs(context)).nowPlaying(artSize = 640)
+        // The widget shows a spinner until this returns, so never wait long: a later refresh will catch up.
+        val d = kotlinx.coroutines.withTimeout(20_000) { Api(Prefs(context)).nowPlaying(artSize = 640) }
         WidgetState(d, covers = d.sessions.mapNotNull { s -> s.art?.let { decode(it) }?.let { s.id to it } }.toMap())
+    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+        WidgetState(error = "Crate is slow to answer")
     } catch (e: Exception) {
         WidgetState(error = e.message ?: "Can't reach Crate")
     }
@@ -160,6 +163,13 @@ class PlayerCommand : ActionCallback {
 class RefreshNow : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         NowPlayingWidget().update(context, glanceId)
+    }
+}
+
+/** After the app is updated, nothing would redraw the widget until something else asked: ask now. */
+class AppUpdatedReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: android.content.Intent) {
+        if (intent.action == android.content.Intent.ACTION_MY_PACKAGE_REPLACED) WidgetRefresh.now(context)
     }
 }
 
