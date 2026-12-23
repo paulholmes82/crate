@@ -37,11 +37,11 @@ class FakeMB:
         self.calls.append(("rg", rg_id, background))
         return {"id": HAMMOCK, "name": "Hammock"}
 
-    async def artist(self, artist_id):
+    async def artist(self, artist_id, background=False):
         self.calls.append(("artist", artist_id))
         return {"id": artist_id, "name": "Hammock", "disambiguation": "US ambient duo", "country": "US", "type": "Group"}
 
-    async def artist_release_groups(self, artist_id, types="album|ep"):
+    async def artist_release_groups(self, artist_id, types="album|ep", background=False):
         self.calls.append(("albums", artist_id))
         return [rg("rg-1", "Raising Your Voice… Trying to Stop an Echo", "2006-01-17"),
                 rg("rg-2", "Universalis", "2017-04-21"),

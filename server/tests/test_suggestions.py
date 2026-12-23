@@ -63,7 +63,7 @@ class FakeArtists:
     def __init__(self, pages):
         self.pages = pages
 
-    async def page(self, mbid):
+    async def page(self, mbid, background=False):
         return self.pages[mbid]
 
 
@@ -121,6 +121,7 @@ def test_for_you_suggests_similar_artists_and_gaps_from_favourites():
         ("Shane Butler", "Second"),             # rated 5 stars, owns 1: the gaps, not the one already asked for
         ("Shane Butler", "First")]
     assert found[0]["outlet"] == "Because you play Hammock" and found[0]["score"] == "300 plays"
+    assert found[0]["blurb"] == "ListenBrainz listeners pair The Album Leaf with Hammock. This is their latest album."
     assert found[2]["blurb"] == "You rate Shane Butler ★★★★★ in Plex, and have 1 of their 4 studio albums."
     rows = picks.issue(picks.issues()[0]["week"], FOR_YOU)
     assert rows[0]["outlet"] == "Because you play Hammock"
@@ -279,3 +280,15 @@ def test_favourites_from_tracks_you_rate_highly():
     assert found[0]["score"] == "4 loved tracks"
     assert found[0]["blurb"] == ("You've given 4 of Shane Butler's tracks 4 or 5 stars in Plex, and have 1 of their "
                                  "4 studio albums.")
+
+
+def test_artists_similar_to_several_favourites_come_first():
+    s, picks, n = for_you_setup({
+        "ar-hammock": [{"artist_mbid": "ar-leaf", "name": "The Album Leaf", "score": 900},
+                       {"artist_mbid": "ar-mogwai", "name": "Mogwai", "score": 300}],
+        "ar-sb": [{"artist_mbid": "ar-mogwai", "name": "Mogwai", "score": 50}]})
+    s.plex.loved = {"shanebutler": {"name": "Shane Butler", "tracks": 3}}
+    found = asyncio.run(s.run())
+    assert (found[0]["artist"], found[0]["outlet"]) == ("Mogwai", "Like 2 artists you play")
+    assert "pair Mogwai with Shane Butler and Hammock" in found[0]["blurb"]
+    assert found[1]["artist"] == "The Album Leaf"

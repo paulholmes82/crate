@@ -223,17 +223,19 @@ class MusicBrainz:
                  "aliases": [x.get("name", "") for x in a.get("aliases", []) or []]}
                 for a in data.get("artists", [])]
 
-    async def artist(self, artist_id: str) -> dict:
-        a = await self._get(f"/artist/{artist_id}", {})
+    async def artist(self, artist_id: str, background: bool = False) -> dict:
+        a = await self._get(f"/artist/{artist_id}", {}, background=background)
         return {"id": a["id"], "name": a.get("name", ""), "disambiguation": a.get("disambiguation") or None,
                 "country": a.get("country") or None, "type": a.get("type") or None}
 
-    async def artist_release_groups(self, artist_id: str, types: str = "album|ep") -> list[dict]:
+    async def artist_release_groups(self, artist_id: str, types: str = "album|ep",
+                                    background: bool = False) -> list[dict]:
         """Every release group of an artist's, of these types (MusicBrainz's browse, 100 at a time, up to 400)."""
         out: list[dict] = []
         while len(out) < 400:
             data = await self._get("/release-group", {"artist": artist_id, "type": types, "limit": 100,
-                                                      "offset": len(out), "inc": "artist-credits"})
+                                                      "offset": len(out), "inc": "artist-credits"},
+                                   background=background)
             page = data.get("release-groups", [])
             out.extend(page)
             if len(page) < 100 or len(out) >= int(data.get("release-group-count", 0)):
