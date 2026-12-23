@@ -7,9 +7,11 @@ off, busy or not set up, Crate carries on exactly as before.
 
 from __future__ import annotations
 
+import base64
 import logging
 import time
 import urllib.parse
+from collections import OrderedDict
 
 import httpx
 
@@ -30,6 +32,8 @@ class Plex:
         self.clock = clock
         self._machine: str | None = None
         self._section: tuple[float, str | None] = (0.0, None)  # (when looked up, section id)
+        self._art: OrderedDict[str, str] = OrderedDict()  # thumb path -> data: URL (the last 50 covers)
+        self._command_id = 0
 
     @property
     def enabled(self) -> bool:
@@ -120,3 +124,86 @@ class Plex:
             log.warning("CRATE_PLEXAMP_LINK has an unknown placeholder; using the Plex web link")
             url = WEB_LINK.format(**fields)
         return {"key": key, "guid": guid, "url": url}
+
+
+    # ------------------------------------------------------------------ now playing (the phone's widget)
+    COMMANDS = {"previous": "skipPrevious", "next": "skipNext", "play": "play", "pause": "pause"}
+
+    async def now_playing(self, art_size: int = 240) -> list[dict]:
+        """Music playing (or paused) on any player, playing ones first, each with its cover inline (the phone
+        never needs the Plex token)."""
+        if not self.enabled:
+            return []
+        items = (await self._get("/status/sessions")).get("Metadata", [])
+        out = []
+        for m in items:
+            p = m.get("Player") or {}
+            if m.get("type") != "track" or not p.get("machineIdentifier"):
+                continue
+            thumb = m.get("parentThumb") or m.get("thumb")
+            out.append({
+                "id": str(m.get("sessionKey") or p["machineIdentifier"]),
+                "title": m.get("title") or "",
+                "artist": m.get("originalTitle") or m.get("grandparentTitle") or "",
+                "album": m.get("parentTitle") or "",
+                "duration_ms": int(m.get("duration") or 0),
+                "offset_ms": int(m.get("viewOffset") or 0),
+                "state": p.get("state") or "playing",
+                "player": p.get("title") or p.get("product") or "Player",
+                "player_id": p["machineIdentifier"],
+                "art": await self.art(thumb, art_size) if thumb else None,
+            })
+        out.sort(key=lambda s: s["state"] not in ("playing", "buffering"))
+        return out
+
+    async def art(self, thumb: str, size: int = 240) -> str | None:
+        """A cover, resized by Plex, as a data: URL. Cached, since a track's cover doesn't change."""
+        key = f"{thumb}@{size}"
+        if key in self._art:
+            self._art.move_to_end(key)
+            return self._art[key]
+        try:
+            r = await self.client.get(f"{self.url}/photo/:/transcode", headers={"X-Plex-Token": self.token},
+                                      params={"width": size, "height": size, "minSize": 1, "url": thumb})
+            r.raise_for_status()
+        except httpx.HTTPError:
+            return None
+        kind = r.headers.get("content-type", "image/jpeg").split(";")[0]
+        self._art[key] = f"data:{kind};base64,{base64.b64encode(r.content).decode()}"
+        while len(self._art) > 50:
+            self._art.popitem(last=False)
+        return self._art[key]
+
+    async def command(self, player_id: str, command: str) -> str:
+        """previous / next / play / pause, sent through Plex to the player, or straight to the player (port 32500)
+        if Plex can't pass it on. Returns the route that worked; raises LookupError if neither did."""
+        action = self.COMMANDS[command]
+        self._command_id += 1
+        params = {"type": "music", "commandID": self._command_id}
+        headers = {"X-Plex-Token": self.token, "X-Plex-Target-Client-Identifier": player_id,
+                   "X-Plex-Client-Identifier": "crate-server"}
+        try:
+            r = await self.client.get(f"{self.url}/player/playback/{action}", params=params, headers=headers)
+            if r.status_code < 300:
+                return "plex"
+        except httpx.HTTPError:
+            pass
+        address = None
+        try:
+            for m in (await self._get("/status/sessions")).get("Metadata", []):
+                if (m.get("Player") or {}).get("machineIdentifier") == player_id:
+                    address = m["Player"].get("address")
+        except httpx.HTTPError:
+            pass
+        if address:
+            host = f"[{address}]" if ":" in address else address
+            try:
+                self._command_id += 1
+                r = await self.client.get(f"http://{host}:32500/player/playback/{action}",
+                                          params={**params, "commandID": self._command_id}, headers=headers)
+                if r.status_code < 300:
+                    return "direct"
+            except httpx.HTTPError:
+                pass
+        raise LookupError("The player didn't accept the command (some players, like Plexamp on a phone, "
+                          "can't be controlled remotely)")

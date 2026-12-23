@@ -94,3 +94,99 @@ def test_the_worker_asks_plex_to_scan_each_album_it_files(tmp_path):
     assert db.job(jid)["status"] == D.IMPORTED
     assert w.plex.folders == [str(tmp_path / "lib" / "Artist" / "Album (2020)")]
     assert any("asked Plex to scan it" in e["message"] for e in db.events(jid))
+
+
+# ---------------------------------------------------------------- now playing (the phone's widget)
+
+SESSIONS = {"MediaContainer": {"Metadata": [
+    {"type": "episode", "title": "Some TV", "Player": {"machineIdentifier": "tv", "state": "playing"}},
+    {"type": "track", "sessionKey": "5", "title": "No More Dying", "grandparentTitle": "MPTL Microplastics",
+     "parentTitle": "Sod in Heaven", "parentThumb": "/library/metadata/9/thumb/1", "duration": 245000,
+     "viewOffset": 61000, "Player": {"title": "Kitchen", "state": "paused", "machineIdentifier": "pi",
+                                     "address": "192.168.68.151"}},
+    {"type": "track", "sessionKey": "6", "title": "Alliance", "grandparentTitle": "Various Artists",
+     "originalTitle": "GLOK", "parentTitle": "Alliance", "duration": 300000, "viewOffset": 150000,
+     "Player": {"title": "Desk", "state": "playing", "machineIdentifier": "desk", "address": "192.168.68.20"}}]}}
+
+
+class PlayingPlex(FakePlex):
+    """FakePlex with sessions, cover art and players; `proxy_ok` says whether Plex can pass commands on."""
+
+    def __init__(self, proxy_ok=True, player_ok=True):
+        super().__init__()
+        self.proxy_ok, self.player_ok = proxy_ok, player_ok
+
+    def handler(self, req):
+        p = req.url.path
+        if req.url.host == "plex" and p == "/status/sessions":
+            self.calls.append(req)
+            return httpx.Response(200, json=SESSIONS)
+        if req.url.host == "plex" and p == "/photo/:/transcode":
+            self.calls.append(req)
+            return httpx.Response(200, content=b"JPEG", headers={"content-type": "image/jpeg"})
+        if p.startswith("/player/playback/"):
+            self.calls.append(req)
+            ok = self.proxy_ok if req.url.host == "plex" else self.player_ok
+            return httpx.Response(200 if ok else 404)
+        return super().handler(req)
+
+
+def test_now_playing_lists_music_playing_first_with_covers_inline():
+    fake = PlayingPlex()
+    p = plex(fake)
+    s = asyncio.run(p.now_playing())
+    assert [x["title"] for x in s] == ["Alliance", "No More Dying"]  # TV left out, playing first
+    assert s[0]["artist"] == "GLOK" and s[0]["player_id"] == "desk" and s[0]["art"] is None
+    assert s[1]["art"] == "data:image/jpeg;base64,SlBFRw==" and s[1]["state"] == "paused"
+    asyncio.run(p.now_playing())
+    assert sum(c.url.path == "/photo/:/transcode" for c in fake.calls) == 1  # the cover is cached
+
+
+def test_commands_go_through_plex_then_straight_to_the_player():
+    fake = PlayingPlex()
+    assert asyncio.run(plex(fake).command("desk", "next")) == "plex"
+    sent = [c for c in fake.calls if c.url.path.startswith("/player/")][-1]
+    assert sent.url.path == "/player/playback/skipNext" and sent.headers["X-Plex-Target-Client-Identifier"] == "desk"
+
+    fake = PlayingPlex(proxy_ok=False)
+    assert asyncio.run(plex(fake).command("desk", "previous")) == "direct"
+    direct = [c for c in fake.calls if c.url.host == "192.168.68.20"][-1]
+    assert str(direct.url).startswith("http://192.168.68.20:32500/player/playback/skipPrevious?type=music")
+
+    fake = PlayingPlex(proxy_ok=False, player_ok=False)
+    try:
+        asyncio.run(plex(fake).command("desk", "pause"))
+        raise AssertionError("expected LookupError")
+    except LookupError as e:
+        assert "can't be controlled" in str(e)
+
+
+def test_the_widget_endpoints(tmp_path):
+    from fastapi.testclient import TestClient
+    from crate_server import db as D
+    from crate_server.api import create_app
+    from crate_server.config import Settings
+    from crate_server.worker import Worker
+
+    s = Settings(db_path=":memory:", api_token="t", import_dir=str(tmp_path))
+    db = D.DB(":memory:")
+    w = Worker(s, db, None, None, None, None)
+    jid = db.create_job("Hammock", "Universalis")
+    db.update_job(jid, status=D.DOWNLOADING)
+    h = {"Authorization": "Bearer t"}
+    with TestClient(create_app(s, worker=w, start_worker=False)) as c:
+        off = c.get("/nowplaying", headers=h).json()  # Plex not set up: downloads still shown
+        assert off["enabled"] is False and off["sessions"] == []
+        assert [d["album"] for d in off["downloading"]] == ["Universalis"]
+        assert c.post("/nowplaying/desk/next", headers=h).status_code == 409
+
+        w.plex = plex(PlayingPlex())
+        on = c.get("/nowplaying", headers=h).json()
+        assert on["enabled"] and [x["title"] for x in on["sessions"]] == ["Alliance", "No More Dying"]
+        assert c.post("/nowplaying/desk/next", headers=h).json() == {"ok": True, "via": "plex"}
+        assert c.post("/nowplaying/desk/explode", headers=h).status_code == 400
+        assert c.get("/nowplaying").status_code == 401
+
+        w.plex = plex(PlayingPlex(proxy_ok=False, player_ok=False))
+        r = c.post("/nowplaying/desk/next", headers=h)
+        assert r.status_code == 502 and "can't be controlled" in r.json()["detail"]

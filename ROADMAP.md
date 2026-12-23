@@ -12,9 +12,9 @@ Releases page → Settings → Check for update).
 | **0.6** | Picks: the weekly newsletter inside the app | OK to change the newsletter prompt | **Done** (app 0.6.0; both newsletter prompts send their picks) |
 | **0.7** | Album pages, and albums MusicBrainz doesn't have | Nothing (a Discogs token is optional) | **Done** (app 0.7.0) |
 | **0.8** | New releases from your artists, and Picks polish | Nothing | **Done** (app 0.8.0) |
-| **0.8.1** | Plex: scan on import, Play in Plexamp | A Plex token in Crate's `.env` | Built, waiting for the token |
-| **0.8.2** | Pause searching while the internet is down | Nothing | **Built** (server only) |
-| **0.8.3** | A now-playing widget on the phone's home screen | The Plex token (as 0.8.1) | |
+| **0.8.1** | Plex: scan on import, Play in Plexamp | A Plex token in Crate's `.env` | **Done** (token added 23 Dec) |
+| **0.8.2** | Pause searching while the internet is down | Nothing | **Done** (server only) |
+| **0.8.3** | A now-playing widget on the phone's home screen | The Plex token (as 0.8.1) | **Built** (app 0.8.3) |
 | **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing | |
 | **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
 | **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
@@ -158,7 +158,12 @@ using a try.
 Added 23 Dec 2026. An Android home-screen widget: the cover, track, artist and player of what's playing on Plex,
 with previous, play/pause and next buttons that work from the widget itself. Crate's server talks to Plex (it holds
 the token), so the phone needs nothing new. Below it, what Crate is downloading (replacing the "what's downloading"
-widget idea). Built with Glance; it refreshes while the screen is on and something is playing.
+widget idea). Built with Glance; it refreshes about every 30 seconds while music plays and the screen is on (every
+5 minutes with the screen off, every 15 with nothing playing), and straight after a button press.
+
+Server: `GET /nowplaying` (sessions with covers inline, and active downloads) and
+`POST /nowplaying/{player}/{previous|next|play|pause}`, sent through Plex, or straight to the player on port 32500 if
+Plex can't pass it on. Some players, like Plexamp on a phone, may not accept remote control.
 
 ## 0.9: Artist pages, library upgrades, and Share to Crate
 

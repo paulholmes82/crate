@@ -207,6 +207,40 @@ data class PicksWeek(
 )
 
 @Serializable
+data class NowPlaying(
+    val enabled: Boolean = false,
+    val error: String? = null,
+    val sessions: List<PlexSession> = emptyList(),
+    val downloading: List<Downloading> = emptyList(),
+)
+
+@Serializable
+data class PlexSession(
+    val id: String,
+    val title: String,
+    val artist: String = "",
+    val album: String = "",
+    @SerialName("duration_ms") val durationMs: Long = 0,
+    @SerialName("offset_ms") val offsetMs: Long = 0,
+    val state: String = "playing",
+    val player: String = "",
+    @SerialName("player_id") val playerId: String,
+    /** The cover as a data: URL (so the widget needs no Plex token), or null. */
+    val art: String? = null,
+) {
+    val playing: Boolean get() = state == "playing" || state == "buffering"
+}
+
+@Serializable
+data class Downloading(
+    val id: Int,
+    val artist: String,
+    val album: String,
+    @SerialName("tracks_done") val tracksDone: Int = 0,
+    @SerialName("tracks_total") val tracksTotal: Int? = null,
+)
+
+@Serializable
 data class PlexLink(val enabled: Boolean = false, val url: String? = null)
 
 @Serializable
@@ -493,6 +527,12 @@ class Api(private val prefs: Prefs) {
     suspend fun watchStatus(): WatchStatus = get("watch")
     suspend fun checkNewReleases(): WatchStatus = post("watch/run")
     suspend fun libraryStatus(): LibraryStatus = get("library/status")
+    /** For the home-screen widget: what Plex is playing, and what Crate is downloading. */
+    suspend fun nowPlaying(): NowPlaying = get("nowplaying")
+    /** previous, next, play or pause on a Plex player. */
+    suspend fun playerCommand(playerId: String, command: String) {
+        call("POST", "nowplaying/${java.net.URLEncoder.encode(playerId, "UTF-8")}/$command", body = "{}")
+    }
     /** The album's link in Plex/Plexamp, or null if Plex isn't set up on the server or doesn't have it. */
     suspend fun plexLink(artist: String, album: String): String? =
         get<PlexLink>("plex", mapOf("artist" to artist, "album" to album)).url

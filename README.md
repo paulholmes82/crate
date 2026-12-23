@@ -168,6 +168,9 @@ differs). By default the button opens the album in Plex's web player. To open it
 server), `{key}` (the album's rating key), `{guid}`, `{guid_id}` (the part after `plex://album/`) and `{guid_q}`
 (the guid, URL-encoded).
 
+**Now-playing widget:** with Plex set up, long-press the phone's home screen → Widgets → Crate → **Now playing**. It
+shows what's playing on Plex with ⏮ ⏯ ⏭, and what Crate is downloading underneath.
+
 ### Away from home (Cloudflare)
 
 This uses the same pattern as Reads and The Long Run.
@@ -220,6 +223,8 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | POST | `/picks/get?week=&title=` | Get all: requests every pick in the issue you don't have or haven't asked for |
 | POST | `/picks/{id}/hide` | Not interested (`?hidden=false` undoes it). Hidden picks are never suggested again |
 | GET | `/plex?artist=&album=` | `{enabled, url}`: the album's Plex/Plexamp link, or null if Plex isn't set up or doesn't have it |
+| GET | `/nowplaying` | For the home-screen widget: what Plex is playing (covers inline as data: URLs) and what's downloading |
+| POST | `/nowplaying/{player}/{command}` | `previous`, `next`, `play` or `pause` on a Plex player |
 | GET | `/watch` | The new-release check: last run, how many it found, progress while it runs |
 | POST | `/watch/run` | Check your artists for new releases now |
 

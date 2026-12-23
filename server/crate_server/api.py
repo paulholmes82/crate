@@ -373,6 +373,33 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         found = await p.find_album(artist.strip(), album.strip())
         return {"enabled": True, "url": found["url"] if found else None}
 
+    @app.get("/nowplaying", dependencies=[Depends(auth)])
+    async def now_playing(w: Worker = Depends(W)):
+        """For the phone's widget: what Plex is playing (covers inline), and what Crate is downloading."""
+        p = getattr(w, "plex", None)
+        sessions, error = [], None
+        if p and p.enabled:
+            try:
+                sessions = await p.now_playing()
+            except (httpx.HTTPError, ValueError):
+                error = "Can't reach Plex"
+        downloading = [{"id": j["id"], "artist": j["artist"], "album": j["album"],
+                        "tracks_done": j["tracks_done"], "tracks_total": j["tracks_total"]}
+                       for j in (job_summary(w.db, r) for r in w.db.jobs(D.DOWNLOADING))]
+        return {"enabled": bool(p and p.enabled), "error": error, "sessions": sessions, "downloading": downloading}
+
+    @app.post("/nowplaying/{player_id}/{command}", dependencies=[Depends(auth)])
+    async def now_playing_command(player_id: str, command: str, w: Worker = Depends(W)):
+        p = getattr(w, "plex", None)
+        if not p or not p.enabled:
+            raise HTTPException(409, "Plex isn't set up on the server")
+        if command not in p.COMMANDS:
+            raise HTTPException(400, f"Unknown command (use {', '.join(p.COMMANDS)})")
+        try:
+            return {"ok": True, "via": await p.command(player_id, command)}
+        except LookupError as e:
+            raise HTTPException(502, str(e))
+
     @app.get("/library/status", dependencies=[Depends(auth)])
     def library_status(w: Worker = Depends(W)):
         """Album count, when the library was last scanned, and progress while a scan runs."""
