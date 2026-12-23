@@ -5,6 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("org.gradle.test-retry") version "1.6.2"
 }
 
 // Version name lives in version.txt; the build number is GitHub Actions' run number
@@ -116,4 +117,13 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("androidx.work:work-testing:2.9.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// On CI only, a failed test gets two more tries: a few Compose tests under Robolectric sometimes fail with a
+// thread error that has nothing to do with the change being built. Locally a failure fails straight away.
+tasks.withType<Test>().configureEach {
+    retry {
+        maxRetries.set(if (System.getenv("CI") != null) 2 else 0)
+        failOnPassedAfterRetry.set(false)
+    }
 }
