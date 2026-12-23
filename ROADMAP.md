@@ -13,7 +13,8 @@ Releases page → Settings → Check for update).
 | **0.7** | Album pages, and albums MusicBrainz doesn't have | Nothing (a Discogs token is optional) | **Done** (app 0.7.0) |
 | **0.8** | New releases from your artists, and Picks polish | Nothing | **Done** (app 0.8.0) |
 | **0.8.1** | Plex: scan on import, Play in Plexamp | A Plex token in Crate's `.env` | Built, waiting for the token |
-| **0.9** | Artist pages and library upgrades | Nothing | |
+| **0.8.2** | Pause searching while the internet is down | Nothing | |
+| **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing | |
 | **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
 | **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
 
@@ -138,11 +139,22 @@ newsletters sent on the same date would share one.
 - Settings → New releases shows the last check and has **Check now**; the notifications have their own **New picks**
   channel. Server options: `CRATE_WATCH_ENABLED`, `CRATE_WATCH_EVERY_DAYS`, `CRATE_WATCH_TYPES` (add `single`).
 
-## 0.9: Artist pages and library upgrades
+## 0.8.2: Pause searching while the internet is down
+
+Added 23 Dec 2026, after the house internet went down on the 17th. When slskd and MusicBrainz are both unreachable,
+Crate waits for the connection to come back instead of running searches that fail, and those attempts don't use up
+a request's tries (6 over about 11½ days).
+
+## 0.9: Artist pages, library upgrades, and Share to Crate
 
 - **Artist pages.** Tap an artist to see their discography with In library and requested marked, and Get the gaps.
 - **Library upgrades.** The library scan also finds albums you only have as MP3 (offering the FLAC) and albums missing
-  tracks compared with MusicBrainz (offering to fill the gaps, reusing the per-track fetching).
+  tracks compared with MusicBrainz (offering to fill the gaps, reusing the per-track fetching). Albums you play a lot
+  in Plex but only have as MP3 come first.
+- **Share to Crate** (added 23 Dec 2026). Crate appears in Android's share sheet: share a Bandcamp, Spotify, Apple
+  Music or YouTube link (from a review, a friend or a playlist), and Crate works out the album and requests it.
+- **More by this artist** from what's playing (added 23 Dec 2026): Plex knows the current track, so Crate can open
+  that artist's page. The Plex Now Playing menu-bar app (`~/docker/plex-now-playing`) could link to it too.
 
 ## 0.8.1: Plex and Plexamp
 
@@ -168,7 +180,9 @@ newsletters sent on the same date would share one.
 - **Lidarr overlap:** mark albums Lidarr already monitors, so the two don't fetch the same thing.
 - **Tour dates on artist pages** from the tour-alerts service.
 - **Status card in Settings:** slskd connected, the LaCie responding, free space, Plex reachable (replaces the
-  "Server health" backlog item).
+  "Server health" backlog item). It also shows swap and the memory used by Crate, slskd and OrbStack, and Crate holds
+  off starting big downloads while swap is critical (added 23 Dec 2026: the 8 GB Mac froze on 28 Nov and came close
+  on 10 and 19 Dec).
 
 ## Backlog
 
@@ -177,6 +191,17 @@ newsletters sent on the same date would share one.
 - **Auto-get for chosen artists:** new releases from artists you pick are requested without asking.
 - **Album pages when MusicBrainz is busy:** show the cached page rather than an error.
 - **Deezer's capitals:** tidy titles like "KOOL FAITH / LOOSIES II" on album pages.
+
+Added 23 Dec 2026:
+
+- **Check the whole library's tags.** A one-off pass compares each Crate-filed album's dates and album artist with
+  MusicBrainz, and offers to fix the ones that disagree, changing nothing without Paul's OK. New downloads are already
+  fixed (the *Sod in Heaven* "2025" problem, 407c31c).
+- **Duplicates in the library:** the same album filed twice (e.g. "Album" and "Album (Deluxe Edition)", or one from
+  Crate and one from Lidarr), listed so you can choose which to keep.
+- **A weekly summary:** one notification on Sunday with what arrived, what's still being looked for, what gave up,
+  and new picks, instead of several separate pushes.
+- **Tidy slskd's leftovers:** part-downloaded folders from sources Crate gave up on are cleared out after a week.
 
 ## Later ideas
 
