@@ -14,7 +14,9 @@ Releases page → Settings → Check for update).
 | **0.8** | New releases from your artists, and Picks polish | Nothing | **Done** (app 0.8.0) |
 | **0.8.1** | Plex: scan on import, Play in Plexamp | A Plex token in Crate's `.env` | **Done** (token added 23 Dec) |
 | **0.8.2** | Pause searching while the internet is down | Nothing | **Done** (server only) |
-| **0.8.3** | A now-playing widget on the phone's home screen | The Plex token (as 0.8.1) | **Built** (app 0.8.3) |
+| **0.8.3** | A now-playing widget on the phone's home screen | The Plex token (as 0.8.1) | **Done** (app 0.8.3) |
+| **0.8.4** | The widget's cover fills the whole widget; sharp buttons | Nothing | **Built** (app 0.8.4) |
+| **0.8.5** | Plex: instant widget updates, checking imports in Plex, Get the FLAC from what's playing | Adding a webhook in Plex (Plex Pass) | |
 | **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing | |
 | **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
 | **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
@@ -165,6 +167,25 @@ Server: `GET /nowplaying` (sessions with covers inline, and active downloads) an
 `POST /nowplaying/{player}/{previous|next|play|pause}`, sent through Plex, or straight to the player on port 32500 if
 Plex can't pass it on. Some players, like Plexamp on a phone, may not accept remote control.
 
+## 0.8.4: A prettier widget
+
+Added 23 Dec 2026. The cover fills the widget edge to edge, faded to dark at the bottom so the white text reads on
+any artwork, with frosted previous/next buttons and a white play/pause. Covers come at 640 px for it
+(`/nowplaying?art=`, capped at 800). The blurry built-in media icons became Material vector icons.
+
+## 0.8.5: More from Plex
+
+Added 23 Dec 2026 (Paul has Plex Pass).
+
+- **Instant widget updates.** Plex calls Crate's webhook (`POST /plex/webhook?key=…`) when playback starts, pauses,
+  resumes, stops or changes track; Crate pushes that to the phones through ntfy and the widget redraws within a
+  second or two. The 30-second checks drop to a slow backstop.
+- **Check each import in Plex.** When Plex says it has added an album (its `library.new` webhook, or a few minutes
+  after the scan otherwise), Crate checks Plex filed it under the right artist, with a cover and all its tracks. If
+  not, Crate notifies you with a link to that album in Plex, where Fix Match is.
+- **Get the FLAC / Get the rest** for what's playing: when the track playing is an MP3, or the album is missing
+  tracks, the widget and app offer to fetch it (the request goes through Crate like any other).
+
 ## 0.9: Artist pages, library upgrades, and Share to Crate
 
 - **Artist pages.** Tap an artist to see their discography with In library and requested marked, and Get the gaps.
@@ -188,15 +209,21 @@ Plex can't pass it on. Some players, like Plexamp on a phone, may not accept rem
 
 ## 0.10: Smarter suggestions and buying
 
-- **Suggestions weighted by what you play.** The weekly artist check ranks new releases by your ListenBrainz (or
-  Plex) play counts, and Picks gains "Because you play X" from similar artists.
+- **Suggestions weighted by what you play.** The weekly artist check ranks new releases by your Plex (or
+  ListenBrainz) play counts, and Picks gains "Because you play X" from similar artists. Artists you rate highly in
+  Plex but own few albums of are offered as gaps on their artist page.
+- **A "From Crate" shelf in Plex** (added 23 Dec 2026): each album Crate files gets a Plex label and collection
+  (with where it came from: a request, Picks, a new release), so Plexamp can browse "New from Crate".
+- **Requested but never played** (added 23 Dec 2026): a quiet monthly list of albums Crate fetched that you haven't
+  played since, to help prune the library. Nothing is ever deleted by Crate.
 - **Buy on Bandcamp** next to Get on album pages and picks, for the artists you want to support.
 - **Search fallback:** when MusicBrainz is busy or doesn't know an album, search Deezer and Apple Music instead of
   showing an error.
 
 ## 0.11: Extras on import and artist pages
 
-- **Lyrics on import:** hand each filed album to the fetch-lyrics service.
+- **Lyrics on import:** hand each filed album to the fetch-lyrics service, and save synced lyrics as `.lrc` files
+  next to the tracks, which Plexamp shows as scrolling lyrics.
 - **Lidarr overlap:** mark albums Lidarr already monitors, so the two don't fetch the same thing.
 - **Tour dates on artist pages** from the tour-alerts service.
 - **Status card in Settings:** slskd connected, the LaCie responding, free space, Plex reachable (replaces the
@@ -221,6 +248,8 @@ Added 23 Dec 2026:
   Crate and one from Lidarr), listed so you can choose which to keep.
 - **A weekly summary:** one notification on Sunday with what arrived, what's still being looked for, what gave up,
   and new picks, instead of several separate pushes.
+- **Play on…:** move what's playing to another Plex player (the queue and the position), from the widget or the app.
+  Plexamp on a phone only shows up as a player while it's open with remote control allowed.
 - **Tidy slskd's leftovers:** part-downloaded folders from sources Crate gave up on are cleared out after a week.
 
 ## Later ideas
