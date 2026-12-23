@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import urllib.parse
@@ -10,7 +12,7 @@ import urllib.parse
 import httpx
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
@@ -22,6 +24,7 @@ from .config import Settings
 from .library import Library, key as name_key
 from .picks import WEEK, Picks
 from .plex import Plex
+from .plexcheck import PlexChecks
 from .watch import Watcher
 from .musicbrainz import MusicBrainz
 from .notify import Devices, Notifier
@@ -55,6 +58,7 @@ class NewDevice(BaseModel):
     p256dh: str | None = None  # Web Push keys from the app's UnifiedPush registration
     auth: str | None = None
     name: str | None = None
+    features: list[str] = []  # what the app understands beyond notifications, e.g. "nowplaying"
 
 
 class NewRequest(BaseModel):
@@ -123,6 +127,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.catalogs = Catalogs.default(s.discogs_token, s.itunes_country)
         if getattr(worker, "plex", None) is None:
             worker.plex = Plex(s.plex_url, s.plex_token, s.import_dir, s.plex_music_dir, s.plexamp_link)
+        if getattr(worker, "plex_checks", None) is None:
+            worker.plex_checks = PlexChecks(worker.db, worker.plex, worker.notifier, link=worker._link)
         if getattr(worker, "albums", None) is None:
             worker.albums = Albums(worker.db, worker.mb, worker.catalogs)
         if getattr(worker, "watcher", None) is None:
@@ -247,7 +253,7 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             raise HTTPException(422, "endpoint must be an http(s) URL")
         if bool(dev.p256dh) != bool(dev.auth):
             raise HTTPException(422, "send both p256dh and auth, or neither")
-        d = devices(w).add(dev.endpoint, dev.p256dh, dev.auth, dev.name)
+        d = devices(w).add(dev.endpoint, dev.p256dh, dev.auth, dev.name, dev.features)
         return {"id": d["id"], "devices": len(devices(w).all())}
 
     @app.delete("/devices", dependencies=[Depends(auth)])
@@ -387,7 +393,72 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         downloading = [{"id": j["id"], "artist": j["artist"], "album": j["album"],
                         "tracks_done": j["tracks_done"], "tracks_total": j["tracks_total"]}
                        for j in (job_summary(w.db, r) for r in w.db.jobs(D.DOWNLOADING))]
-        return {"enabled": bool(p and p.enabled), "error": error, "sessions": sessions, "downloading": downloading}
+        # live: Plex's webhook has been heard from lately, so the widget gets a push on every change and can check
+        # far less often itself
+        live = bool(p and p.enabled and p.last_webhook_at and w.clock() - p.last_webhook_at < 86400)
+        return {"enabled": bool(p and p.enabled), "error": error, "sessions": sessions, "downloading": downloading,
+                "live": live}
+
+    def webhook_key() -> str:
+        """The webhook's ?key=, made from the API token (Plex can't send Crate's Authorization header)."""
+        return hmac.new(s.api_token.encode(), b"plex-webhook", hashlib.sha256).hexdigest()[:32] if s.api_token else ""
+
+    def webhook_url() -> str:
+        base = s.plex_webhook_url or f"http://localhost:{s.port}/plex/webhook"
+        return f"{base}?key={webhook_key()}" if webhook_key() else base
+
+    MEDIA_EVENTS = {"media.play", "media.pause", "media.resume", "media.stop"}
+
+    @app.post("/plex/webhook")
+    async def plex_webhook(request: Request, background: BackgroundTasks, key: str = "", w: Worker = Depends(W)):
+        """Plex (Plex Pass) calls this on playback and library events: playback changes wake the phones' widgets,
+        and a newly added album has its import check brought forward."""
+        if not hmac.compare_digest(key, webhook_key()):
+            raise HTTPException(401, "bad or missing key")
+        body = await request.body()
+        if len(body) > 8_000_000:
+            raise HTTPException(413, "too big")
+        p = getattr(w, "plex", None)
+        event = Plex.webhook_payload(body, request.headers.get("content-type", ""))
+        if not event or not p:
+            raise HTTPException(400, "not a Plex webhook")
+        p.last_webhook_at = w.clock()
+        kind, m = event.get("event", ""), event.get("Metadata") or {}
+        if kind in MEDIA_EVENTS and m.get("type") == "track":
+            background.add_task(w.notifier.send, "", "", kind="nowplaying", ttl=120, feature="nowplaying")
+            return {"ok": True, "did": "nowplaying"}
+        if kind == "library.new" and m.get("type") in ("album", "track") and w.plex_checks:
+            album = m.get("title") if m["type"] == "album" else m.get("parentTitle")
+            artist = m.get("parentTitle") if m["type"] == "album" else m.get("grandparentTitle")
+            return {"ok": True, "did": "checks", "checks": w.plex_checks.added(artist or "", album or "")}
+        return {"ok": True, "did": None}
+
+    @app.get("/plex/webhook", dependencies=[Depends(auth)])
+    async def plex_webhook_status(w: Worker = Depends(W)):
+        """Whether Plex calls Crate on playback (instant widget updates), and when it last did."""
+        p = getattr(w, "plex", None)
+        if not p or not p.enabled:
+            return {"enabled": False, "registered": False, "last_event_at": None}
+        try:
+            registered = await p.webhook_registered(webhook_url())
+        except httpx.HTTPError:
+            registered = None
+        return {"enabled": True, "registered": registered, "last_event_at": p.last_webhook_at or None}
+
+    @app.post("/plex/webhook/setup", dependencies=[Depends(auth)])
+    async def plex_webhook_setup(w: Worker = Depends(W)):
+        """Adds Crate's webhook to the Plex account (needs Plex Pass), keeping any webhooks already there."""
+        p = getattr(w, "plex", None)
+        if not p or not p.enabled:
+            raise HTTPException(409, "Plex isn't set up on the server")
+        try:
+            return {"ok": True, "result": await p.add_webhook(webhook_url())}
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+        except httpx.HTTPStatusError as e:
+            raise HTTPException(502, f"Plex refused (HTTP {e.response.status_code}); webhooks need Plex Pass")
+        except httpx.HTTPError:
+            raise HTTPException(502, "Can't reach plex.tv")
 
     @app.post("/nowplaying/{player_id}/{command}", dependencies=[Depends(auth)])
     async def now_playing_command(player_id: str, command: str, w: Worker = Depends(W)):

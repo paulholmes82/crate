@@ -17,6 +17,7 @@ import androidx.work.WorkerParameters
 import app.crate.data.Api
 import app.crate.data.NewDevice
 import app.crate.data.Prefs
+import app.crate.widget.WidgetRefresh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,6 +67,12 @@ object Push {
 
     fun distributor(context: Context): String? = UnifiedPush.getAckDistributor(context)
 
+    /** Pushes reach this phone (whether or not notifications are allowed: the widget's wake-ups are silent). */
+    fun instant(context: Context): Boolean {
+        val prefs = Prefs(context)
+        return prefs.pushEndpoint.isNotBlank() && prefs.pushSentTo == prefs.pushEndpoint
+    }
+
     internal fun onEndpoint(context: Context, url: String, p256dh: String?, auth: String?) {
         val prefs = Prefs(context)
         prefs.pushEndpoint = url
@@ -82,7 +89,8 @@ object Push {
         scope.launch {
             try {
                 Api(prefs).registerDevice(NewDevice(prefs.pushEndpoint, prefs.pushP256dh.ifBlank { null },
-                    prefs.pushAuth.ifBlank { null }, "${Build.MANUFACTURER} ${Build.MODEL}".trim()))
+                    prefs.pushAuth.ifBlank { null }, "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                    features = listOf("nowplaying")))
                 prefs.pushSentTo = prefs.pushEndpoint
                 prefs.pushProblem = ""
                 work(app)?.cancelUniqueWork(CHECK)
@@ -123,7 +131,11 @@ class CratePushService : PushService() {
 
     override fun onMessage(message: PushMessage, instance: String) {
         val e = PushEvent.parse(message.content)
-        if (e == null) Log.w(TAG, "unreadable push (decrypted=${message.decrypted})") else Notify.show(this, e)
+        when {
+            e == null -> Log.w(TAG, "unreadable push (decrypted=${message.decrypted})")
+            e.kind == "nowplaying" -> WidgetRefresh.now(this)  // silent: Plex's playback changed
+            else -> Notify.show(this, e)
+        }
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {

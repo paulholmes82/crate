@@ -15,8 +15,8 @@ Releases page → Settings → Check for update).
 | **0.8.1** | Plex: scan on import, Play in Plexamp | A Plex token in Crate's `.env` | **Done** (token added 23 Dec) |
 | **0.8.2** | Pause searching while the internet is down | Nothing | **Done** (server only) |
 | **0.8.3** | A now-playing widget on the phone's home screen | The Plex token (as 0.8.1) | **Done** (app 0.8.3) |
-| **0.8.4** | The widget's cover fills the whole widget; sharp buttons | Nothing | **Built** (app 0.8.4) |
-| **0.8.5** | Plex: instant widget updates, checking imports in Plex, Get the FLAC from what's playing | Adding a webhook in Plex (Plex Pass) | |
+| **0.8.4** | The widget's cover fills the whole widget; sharp buttons | Nothing | **Done** (app 0.8.4) |
+| **0.8.5** | Plex: instant widget updates, and checking imports in Plex | Turning on the webhook (Settings → Plex) | **Built** (app 0.8.5) |
 | **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing | |
 | **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
 | **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
@@ -177,14 +177,16 @@ any artwork, with frosted previous/next buttons and a white play/pause. Covers c
 
 Added 23 Dec 2026 (Paul has Plex Pass).
 
-- **Instant widget updates.** Plex calls Crate's webhook (`POST /plex/webhook?key=…`) when playback starts, pauses,
-  resumes, stops or changes track; Crate pushes that to the phones through ntfy and the widget redraws within a
-  second or two. The 30-second checks drop to a slow backstop.
+- **Instant widget updates.** Plex calls Crate's webhook (`POST /plex/webhook?key=…`, the key made from the API
+  token) when playback starts, pauses, resumes or stops; Crate sends a silent push to the phones and the widget
+  redraws within a second or two. The 30-second checks drop to a 10-minute backstop while the webhook is live.
+  Settings → Plex → **Turn on instant updates** adds the webhook to the Plex account, keeping any already there
+  (and putting the list back if Plex drops one). Only app 0.8.5 and later get these pushes.
 - **Check each import in Plex.** When Plex says it has added an album (its `library.new` webhook, or a few minutes
   after the scan otherwise), Crate checks Plex filed it under the right artist, with a cover and all its tracks. If
   not, Crate notifies you with a link to that album in Plex, where Fix Match is.
-- **Get the FLAC / Get the rest** for what's playing: when the track playing is an MP3, or the album is missing
-  tracks, the widget and app offer to fetch it (the request goes through Crate like any other).
+- *Moved to 0.9:* **Get the FLAC / Get the rest** for what's playing. It needs Crate to replace or add to an album
+  already in the library, which 0.9's library upgrades build.
 
 ## 0.9: Artist pages, library upgrades, and Share to Crate
 
@@ -194,6 +196,8 @@ Added 23 Dec 2026 (Paul has Plex Pass).
   in Plex but only have as MP3 come first.
 - **Share to Crate** (added 23 Dec 2026). Crate appears in Android's share sheet: share a Bandcamp, Spotify, Apple
   Music or YouTube link (from a review, a friend or a playlist), and Crate works out the album and requests it.
+- **Get the FLAC / Get the rest** for what's playing (moved from 0.8.5): when the track playing is an MP3, or the
+  album is missing tracks, the app offers the upgrade.
 - **More by this artist** from what's playing (added 23 Dec 2026): Plex knows the current track, so Crate can open
   that artist's page. The Plex Now Playing menu-bar app (`~/docker/plex-now-playing`) could link to it too.
 

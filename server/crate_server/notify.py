@@ -24,8 +24,11 @@ from cryptography.hazmat.primitives import serialization
 log = logging.getLogger(__name__)
 
 # What the app does with each kind is in the app (one notification channel per kind).
-KINDS = {"imported", "needs_attention", "not_released", "retrying", "failed", "downloading", "test"}
-PUSH_ONLY = {"downloading", "test"}  # too chatty for the ntfy topic
+KINDS = {"imported", "needs_attention", "not_released", "retrying", "failed", "downloading", "test",
+         "nowplaying", "plex_check"}
+PUSH_ONLY = {"downloading", "test", "nowplaying"}  # too chatty for the ntfy topic
+# "nowplaying" is silent: it tells the home-screen widget to redraw. Only phones whose app said it understands it
+# (features=["nowplaying"] when registering) get it; an older app would show it as a blank notification.
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS devices(
@@ -33,6 +36,7 @@ CREATE TABLE IF NOT EXISTS devices(
   p256dh TEXT, auth TEXT, name TEXT,
   created_at REAL NOT NULL, last_ok_at REAL, failures INTEGER NOT NULL DEFAULT 0);
 """
+FEATURES_COLUMN = "features"  # comma-separated, e.g. "nowplaying"
 
 
 def b64d(s: str) -> bytes:
@@ -73,20 +77,27 @@ class Devices:
     def __init__(self, db, clock=time.time):
         self.c = db.c
         self.c.executescript(SCHEMA)
+        if FEATURES_COLUMN not in {r[1] for r in self.c.execute("PRAGMA table_info(devices)")}:
+            self.c.execute(f"ALTER TABLE devices ADD COLUMN {FEATURES_COLUMN} TEXT")
         self.clock = clock
 
-    def add(self, endpoint: str, p256dh: str | None, auth: str | None, name: str | None = None) -> dict:
+    def add(self, endpoint: str, p256dh: str | None, auth: str | None, name: str | None = None,
+            features: list[str] | None = None) -> dict:
+        feats = ",".join(sorted({f.strip() for f in features or [] if f.strip()}))
         self.c.execute(
-            "INSERT INTO devices(endpoint, p256dh, auth, name, created_at) VALUES(?,?,?,?,?) "
+            "INSERT INTO devices(endpoint, p256dh, auth, name, created_at, features) VALUES(?,?,?,?,?,?) "
             "ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, name=excluded.name, "
-            "failures=0", (endpoint, p256dh, auth, name, self.clock()))
+            "features=excluded.features, failures=0", (endpoint, p256dh, auth, name, self.clock(), feats))
         return dict(self.c.execute("SELECT * FROM devices WHERE endpoint=?", (endpoint,)).fetchone())
 
     def remove(self, endpoint: str) -> bool:
         return self.c.execute("DELETE FROM devices WHERE endpoint=?", (endpoint,)).rowcount > 0
 
-    def all(self) -> list[dict]:
-        return [dict(r) for r in self.c.execute("SELECT * FROM devices ORDER BY id")]
+    def all(self, feature: str | None = None) -> list[dict]:
+        rows = [dict(r) for r in self.c.execute("SELECT * FROM devices ORDER BY id")]
+        if feature:
+            rows = [r for r in rows if feature in (r.get("features") or "").split(",")]
+        return rows
 
     def ok(self, did: int) -> None:
         self.c.execute("UPDATE devices SET last_ok_at=?, failures=0 WHERE id=?", (self.clock(), did))
@@ -110,14 +121,15 @@ class Notifier:
 
     async def send(self, title: str, message: str, tags: list[str] | None = None,
                    click: str | None = None, priority: int = 3, *, kind: str | None = None,
-                   job: dict | None = None, extra: dict | None = None) -> str:
+                   job: dict | None = None, extra: dict | None = None, ttl: int | None = None,
+                   feature: str | None = None) -> str:
         """Returns where it went: "push", "ntfy" or "nowhere"."""
-        if kind and self.devices and self.devices.all():
+        if kind and self.devices and self.devices.all(feature):
             event = {"v": 1, "kind": kind, "title": title, "body": message[:400], **(extra or {})}
             if job:
                 event |= {"id": job["id"], "artist": job["artist"], "album": job["album"],
                           "date": job["release_date"] if "release_date" in job.keys() else None}
-            if await self.push(event, urgent=kind in ("needs_attention", "failed")):
+            if await self.push(event, urgent=kind in ("needs_attention", "failed"), ttl=ttl, feature=feature):
                 return "push"
         if kind in PUSH_ONLY or not self.url:
             return "nowhere"
@@ -133,12 +145,13 @@ class Notifier:
             log.warning("ntfy failed: %s", e)
             return "nowhere"
 
-    async def push(self, event: dict, urgent: bool = False) -> int:
-        """Sends the event to every registered phone. Returns how many took it."""
+    async def push(self, event: dict, urgent: bool = False, ttl: int | None = None, feature: str | None = None) -> int:
+        """Sends the event to every registered phone (with `feature`, only those that have it). Returns how many
+        took it. ttl: how long the distributor keeps it for a phone that's offline (a week by default)."""
         data = json.dumps(event, separators=(",", ":"), ensure_ascii=False).encode()
         delivered = 0
-        for d in self.devices.all():
-            headers = {"TTL": str(7 * 86400), "Urgency": "high" if urgent else "normal"}
+        for d in self.devices.all(feature):
+            headers = {"TTL": str(ttl or 7 * 86400), "Urgency": "high" if urgent else "normal"}
             if d["p256dh"] and d["auth"]:
                 body = encrypt(data, d["p256dh"], d["auth"])
                 headers |= {"Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream"}

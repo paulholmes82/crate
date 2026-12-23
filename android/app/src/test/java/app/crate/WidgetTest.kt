@@ -105,6 +105,33 @@ class WidgetTest {
     }
 
     @Test
+    fun withPlexsWebhookLiveItBarelyChecksOnItsOwn() {
+        val live = WidgetState(NowPlaying(enabled = true, sessions = listOf(playing), live = true))
+        assertEquals(600L, WidgetData.nextRefreshSeconds(live, screenOn = true, pushed = true))
+        assertEquals(30L, WidgetData.nextRefreshSeconds(live, screenOn = true, pushed = false))  // pushes don't reach it
+        val notLive = WidgetState(NowPlaying(enabled = true, sessions = listOf(playing), live = false))
+        assertEquals(30L, WidgetData.nextRefreshSeconds(notLive, screenOn = true, pushed = true))
+    }
+
+    @Test
+    fun plexSettingsSayWhetherInstantUpdatesAreOn() {
+        assertEquals("Instant updates are off: the widget checks every 30 seconds while music plays",
+            app.crate.ui.plexWebhookLine(app.crate.data.PlexWebhook(enabled = true, registered = false)))
+        assertEquals("Instant updates are on (waiting for Plex: play something)",
+            app.crate.ui.plexWebhookLine(app.crate.data.PlexWebhook(enabled = true, registered = true)))
+        assertEquals("Can't reach plex.tv to check instant updates",
+            app.crate.ui.plexWebhookLine(app.crate.data.PlexWebhook(enabled = true, registered = null)))
+    }
+
+    @Test
+    fun registersAsUnderstandingNowPlayingPushesAndFilesPlexChecksInTheirOwnChannel() {
+        val sent = kotlinx.serialization.json.Json.encodeToString(app.crate.data.NewDevice.serializer(),
+            app.crate.data.NewDevice("https://push.example/x", features = listOf("nowplaying")))
+        assert(sent.contains("\"features\":[\"nowplaying\"]")) { sent }
+        assertEquals(app.crate.push.Channel.PlexCheck, app.crate.push.Channel.of("plex_check"))
+    }
+
+    @Test
     fun decodesTheCoverFromItsDataUrl() {
         val png = ByteArrayOutputStream().also {
             Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)

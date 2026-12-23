@@ -212,6 +212,8 @@ data class NowPlaying(
     val error: String? = null,
     val sessions: List<PlexSession> = emptyList(),
     val downloading: List<Downloading> = emptyList(),
+    /** Plex's webhook has been heard from lately: a push arrives on every playback change. */
+    val live: Boolean = false,
 )
 
 @Serializable
@@ -254,7 +256,21 @@ data class LibraryStatus(
 )
 
 @Serializable
-data class NewDevice(val endpoint: String, val p256dh: String? = null, val auth: String? = null, val name: String? = null)
+data class NewDevice(val endpoint: String, val p256dh: String? = null, val auth: String? = null, val name: String? = null,
+    /** What this app understands beyond notifications: "nowplaying" wakes the widget when Plex's playback changes. */
+    val features: List<String> = emptyList())
+
+/** Whether Plex calls Crate's webhook on playback (Plex Pass), which makes the widget update instantly. */
+@Serializable
+data class PlexWebhook(
+    val enabled: Boolean = false,
+    /** null: plex.tv couldn't be asked */
+    val registered: Boolean? = null,
+    @SerialName("last_event_at") val lastEventAt: Double? = null,
+)
+
+@Serializable
+data class WebhookSetup(val ok: Boolean = false, val result: String = "")
 
 @Serializable
 data class DeviceResult(val id: Int = 0, val devices: Int = 0)
@@ -525,6 +541,8 @@ class Api(private val prefs: Prefs) {
         call("POST", "picks/$id/hide", mapOf("hidden" to hidden.toString()), body = "{}")
     }
     suspend fun watchStatus(): WatchStatus = get("watch")
+    suspend fun plexWebhook(): PlexWebhook = get("plex/webhook")
+    suspend fun setUpPlexWebhook(): WebhookSetup = post("plex/webhook/setup")
     suspend fun checkNewReleases(): WatchStatus = post("watch/run")
     suspend fun libraryStatus(): LibraryStatus = get("library/status")
     /** For the home-screen widget: what Plex is playing, and what Crate is downloading. */

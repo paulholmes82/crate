@@ -56,6 +56,7 @@ class Worker:
         self.library = None  # set by the API: the library index, told about each album filed
         self.picks = None    # set by the API: the newsletter's weekly picks
         self.plex = None     # set by the API: Plex, told to scan each album filed
+        self.plex_checks = None  # set by the API: checks Plex filed each album right
         self.catalogs = None  # set by the API: Deezer, Apple Music and Discogs, for albums MusicBrainz lacks
         self._last_recheck = 0.0
         self._backoff: dict[int, tuple[float, int]] = {}  # job id -> (skip until, errors in a row)
@@ -78,6 +79,11 @@ class Worker:
                 await self.tick()
             except Exception:
                 log.exception("tick failed")
+            if self.plex_checks:
+                try:
+                    await self.plex_checks.run_due()
+                except Exception:
+                    log.exception("checking imports in Plex failed")
             if self.clock() - self._last_recheck > 3600:
                 self._last_recheck = self.clock()
                 try:
@@ -531,6 +537,8 @@ class Worker:
                 log.exception("couldn't add %s to the library index", dest)
         if self.plex and self.plex.enabled and await self.plex.scan(str(dest)):
             self.db.log(job_id, "asked Plex to scan it")
+            if self.plex_checks:
+                self.plex_checks.schedule(job_id, artist, album, len(release.tracks))
         self.db.update_job(job_id, status=D.IMPORTED, reason=None)
         self.db.log(job_id, f"complete: {len(release.tracks)} tracks filed in {dest}")
         await self.notifier.send(f"Got it: {artist} – {album}",

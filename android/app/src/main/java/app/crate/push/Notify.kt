@@ -48,6 +48,8 @@ enum class Channel(val id: String, val label: String, val description: String, v
     GaveUp("gave_up", "Gave up", "Crate couldn't find an album", NotificationManager.IMPORTANCE_DEFAULT),
     Downloading("downloading", "Started downloading", "A download has started (quiet)", NotificationManager.IMPORTANCE_MIN),
     NewPicks("new_picks", "New picks", "New albums from the artists in your library", NotificationManager.IMPORTANCE_DEFAULT),
+    PlexCheck("plex_check", "Check in Plex", "Plex filed an album oddly (wrong artist, missing tracks or cover)",
+        NotificationManager.IMPORTANCE_DEFAULT),
     Other("other", "Other", "Tests and anything else", NotificationManager.IMPORTANCE_DEFAULT);
 
     companion object {
@@ -58,6 +60,7 @@ enum class Channel(val id: String, val label: String, val description: String, v
             "failed" -> GaveUp
             "downloading" -> Downloading
             "new_picks" -> NewPicks
+            "plex_check" -> PlexCheck
             else -> Other
         }
     }
@@ -92,7 +95,10 @@ object Notify {
     }
 
     fun open(context: Context, id: Int?, url: String? = null): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val intent = if (url != null && url.startsWith("https://")) {
+            // e.g. the album in Plex, for a Check in Plex notification
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } else Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse(link(id, url))
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

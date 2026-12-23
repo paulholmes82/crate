@@ -8,10 +8,13 @@ off, busy or not set up, Crate carries on exactly as before.
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import time
 import urllib.parse
 from collections import OrderedDict
+from email import policy
+from email.parser import BytesParser
 
 import httpx
 
@@ -34,6 +37,7 @@ class Plex:
         self._section: tuple[float, str | None] = (0.0, None)  # (when looked up, section id)
         self._art: OrderedDict[str, str] = OrderedDict()  # thumb path -> data: URL (the last 50 covers)
         self._command_id = 0
+        self.last_webhook_at = 0.0  # when Plex last called Crate's webhook (0: never, since Crate started)
 
     @property
     def enabled(self) -> bool:
@@ -90,41 +94,110 @@ class Plex:
             log.warning("Plex scan of %s failed", crate_folder, exc_info=True)
             return False
 
+    async def _search_album(self, artist: str, album: str) -> tuple[dict | None, bool, int]:
+        """(the album's Plex metadata, whether it's under this artist, how many albums have this title). With no album by this artist, the one with
+        this title (if several, the one added last: likely the one Crate just filed under another artist).
+        Raises on HTTP errors."""
+        sid = await self.section()
+        if not sid:
+            return None, False, 0
+        found = (await self._get(f"/library/sections/{sid}/all", type=9, title=album)).get("Metadata", [])
+        want_artist, want_album = norm(artist), norm(album)
+        same_title = [m for m in found if norm(m.get("title")) == want_album]
+        for m in same_title:
+            if norm(m.get("parentTitle")) == want_artist:
+                return m, True, len(same_title)
+        if not same_title:
+            return None, False, 0
+        return max(same_title, key=lambda m: m.get("addedAt") or 0), False, len(same_title)
+
+    def _link(self, machine: str, m: dict) -> str:
+        key = str(m["ratingKey"])
+        guid = m.get("guid") or ""
+        fields = {"machine": machine, "key": key, "guid": guid, "guid_id": guid.rsplit("/", 1)[-1],
+                  "guid_q": urllib.parse.quote(guid, safe="")}
+        try:
+            return self.link_template.format(**fields)
+        except (KeyError, IndexError, ValueError):
+            log.warning("CRATE_PLEXAMP_LINK has an unknown placeholder; using the Plex web link")
+            return WEB_LINK.format(**fields)
+
     async def find_album(self, artist: str, album: str) -> dict | None:
         """The album in Plex, as {"key", "guid", "url"}; None if Plex doesn't have it (yet) or isn't set up."""
         if not self.enabled or not album:
             return None
         try:
-            sid = await self.section()
-            if not sid:
-                return None
-            found = (await self._get(f"/library/sections/{sid}/all", type=9, title=album)).get("Metadata", [])
-            want_artist, want_album = norm(artist), norm(album)
-            best = None
-            for m in found:
-                if norm(m.get("title")) != want_album:
-                    continue
-                if norm(m.get("parentTitle")) == want_artist:
-                    best = m
-                    break
-                best = best or (m if len(found) == 1 else None)
-            if not best:
+            best, by_artist, titled = await self._search_album(artist, album)
+            if not best or not (by_artist or titled == 1):  # the only one with this title will do
                 return None
             machine = await self.machine()
         except (httpx.HTTPError, ValueError, KeyError):
             log.warning("Plex lookup of %s – %s failed", artist, album, exc_info=True)
             return None
-        key = str(best["ratingKey"])
-        guid = best.get("guid") or ""
-        fields = {"machine": machine, "key": key, "guid": guid, "guid_id": guid.rsplit("/", 1)[-1],
-                  "guid_q": urllib.parse.quote(guid, safe="")}
-        try:
-            url = self.link_template.format(**fields)
-        except (KeyError, IndexError, ValueError):
-            log.warning("CRATE_PLEXAMP_LINK has an unknown placeholder; using the Plex web link")
-            url = WEB_LINK.format(**fields)
-        return {"key": key, "guid": guid, "url": url}
+        return {"key": str(best["ratingKey"]), "guid": best.get("guid") or "", "url": self._link(machine, best)}
 
+    async def album_details(self, artist: str, album: str) -> dict | None:
+        """What Plex made of an album, for checking an import: {"key", "url", "artist", "title", "tracks",
+        "cover"}, or None if Plex doesn't have it. Raises httpx.HTTPError if Plex can't be reached."""
+        if not self.enabled or not album:
+            return None
+        m, _, _ = await self._search_album(artist, album)
+        if not m:
+            return None
+        return {"key": str(m["ratingKey"]), "url": self._link(await self.machine(), m),
+                "artist": m.get("parentTitle") or "", "title": m.get("title") or "",
+                "tracks": int(m.get("leafCount") or 0), "cover": bool(m.get("thumb"))}
+
+    # ------------------------------------------------------------------ webhooks (Plex Pass)
+    @staticmethod
+    def webhook_payload(body: bytes, content_type: str) -> dict | None:
+        """Plex posts multipart/form-data with the event as JSON in the "payload" part (and sometimes a "thumb"
+        image). Returns the event, or None if it isn't one."""
+        try:
+            if content_type.startswith("application/json"):
+                return json.loads(body)
+            if not content_type.startswith("multipart/"):
+                return None
+            msg = BytesParser(policy=policy.HTTP).parsebytes(
+                b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + body)
+            for part in msg.iter_parts():
+                if part.get_param("name", header="content-disposition") == "payload":
+                    return json.loads(part.get_payload(decode=True))
+        except (ValueError, UnicodeError):
+            return None
+        return None
+
+    PLEX_TV = "https://plex.tv/api/v2/user/webhooks"
+
+    async def _webhooks(self) -> list[str]:
+        r = await self.client.get(self.PLEX_TV, headers=self._tv_headers())
+        r.raise_for_status()
+        return [w["url"] for w in r.json() if w.get("url")]
+
+    def _tv_headers(self) -> dict:
+        return {"X-Plex-Token": self.token, "Accept": "application/json", "X-Plex-Client-Identifier": "crate-server",
+                "X-Plex-Product": "Crate"}
+
+    async def webhook_registered(self, url: str) -> bool:
+        return url in await self._webhooks()
+
+    async def add_webhook(self, url: str) -> str:
+        """Adds Crate's webhook to the Plex account, keeping every webhook already there (Plex's API replaces the
+        whole list, so Crate sends the old list plus its own, then reads it back). Returns "added" or "already";
+        raises RuntimeError (after putting the old list back) if Plex didn't keep the others."""
+        before = await self._webhooks()
+        if url in before:
+            return "already"
+        await self._set_webhooks(before + [url])
+        after = await self._webhooks()
+        if url in after and all(u in after for u in before):
+            return "added"
+        await self._set_webhooks(before)
+        raise RuntimeError("Plex didn't save the webhooks as expected, so Crate put the old list back")
+
+    async def _set_webhooks(self, urls: list[str]) -> None:
+        r = await self.client.post(self.PLEX_TV, headers=self._tv_headers(), data={"urls[]": urls})
+        r.raise_for_status()
 
     # ------------------------------------------------------------------ now playing (the phone's widget)
     COMMANDS = {"previous": "skipPrevious", "next": "skipNext", "play": "play", "pause": "pause"}

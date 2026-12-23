@@ -116,8 +116,24 @@ class NotificationsTest {
     fun everyKindHasAChannel_andChannelsAreCreated() {
         Notify.ensureChannels(app)
         val ids = nm.notificationChannels.map { it.id }.toSet()
-        assertEquals(setOf("in_library", "needs_you", "waiting", "gave_up", "downloading", "new_picks", "other"), ids)
+        assertEquals(setOf("in_library", "needs_you", "waiting", "gave_up", "downloading", "new_picks", "plex_check", "other"), ids)
         assertEquals(NotificationManager.IMPORTANCE_MIN, nm.getNotificationChannel("downloading").importance)
+    }
+
+    @Test
+    fun aNowPlayingPushIsSilent_itOnlyWakesTheWidget() {
+        pushFromServer("""{"v":1,"kind":"nowplaying","title":"","body":""}""")
+        assertTrue(shadowOf(nm).activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun aPlexCheckOpensTheAlbumInPlex() {
+        pushFromServer("""{"v":1,"kind":"plex_check","title":"Check in Plex: Hammock – Universalis",
+            "body":"Plex shows 8 of its 10 tracks.","id":7,"url":"https://app.plex.tv/desktop/#!/server/M/details"}""")
+        val n = shadowOf(nm).activeNotifications.single()
+        assertEquals("plex_check", n.notification.channelId)
+        val intent = shadowOf(n.notification.contentIntent).savedIntent
+        assertEquals("https://app.plex.tv/desktop/#!/server/M/details", intent.dataString)
     }
 
     @Test

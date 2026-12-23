@@ -169,7 +169,11 @@ server), `{key}` (the album's rating key), `{guid}`, `{guid_id}` (the part after
 (the guid, URL-encoded).
 
 **Now-playing widget:** with Plex set up, long-press the phone's home screen → Widgets → Crate → **Now playing**. It
-shows what's playing on Plex with ⏮ ⏯ ⏭, and what Crate is downloading underneath.
+shows what's playing on Plex with ⏮ ⏯ ⏭, and what Crate is downloading underneath. With Plex Pass, Settings →
+Plex → **Turn on instant updates** makes it update the moment a track changes.
+
+**Checked in Plex:** a few minutes after filing an album, Crate checks Plex shows it under the right artist, with
+its cover and every track, and notifies you (with a link to the album in Plex) if not.
 
 ### Away from home (Cloudflare)
 
@@ -225,6 +229,9 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | GET | `/plex?artist=&album=` | `{enabled, url}`: the album's Plex/Plexamp link, or null if Plex isn't set up or doesn't have it |
 | GET | `/nowplaying` | For the home-screen widget: what Plex is playing (covers inline as data: URLs) and what's downloading |
 | POST | `/nowplaying/{player}/{command}` | `previous`, `next`, `play` or `pause` on a Plex player |
+| POST | `/plex/webhook?key=…` | Plex's webhook (Plex Pass): playback wakes the widgets; new albums are checked |
+| GET | `/plex/webhook` | Whether the webhook is on the Plex account, and when Plex last called |
+| POST | `/plex/webhook/setup` | Add Crate's webhook to the Plex account, keeping the others |
 | GET | `/watch` | The new-release check: last run, how many it found, progress while it runs |
 | POST | `/watch/run` | Check your artists for new releases now |
 

@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     plex_token: str = ""
     plex_music_dir: str = "/Volumes/LaCie/Music"
     plexamp_link: str = ""
+    # Where Plex should send its webhook (instant widget updates, Plex Pass). Empty: http://localhost:<port>, which
+    # works when Plex runs on the same Mac as Crate's container.
+    plex_webhook_url: str = ""
 
     # Optional AcoustID fingerprint check (needs fpcalc; free key from acoustid.org)
     acoustid_key: str = ""

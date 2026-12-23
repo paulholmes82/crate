@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import app.crate.BuildConfig
 import app.crate.data.Api
 import app.crate.data.LibraryStatus
+import app.crate.data.PlexWebhook
 import app.crate.data.WatchStatus
 import app.crate.data.Prefs
 import app.crate.data.Route
@@ -127,6 +128,7 @@ fun SettingsScreen(prefs: Prefs, api: Api, onSaved: () -> Unit, modifier: Modifi
         NotificationsCard(api)
 
         LibraryCard(api)
+        PlexCard(api)
 
         NewReleasesCard(api)
 
@@ -234,6 +236,43 @@ private fun LibraryCard(api: Api) {
             }
         }) { Text("Rescan now") }
     }
+}
+
+/** Instant widget updates: whether Plex calls Crate on playback, with a button to set it up. */
+@Composable
+private fun PlexCard(api: Api) {
+    var st by remember { mutableStateOf<PlexWebhook?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var tick by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(tick) {
+        try { st = api.plexWebhook(); error = null } catch (e: Exception) { error = e.message }
+    }
+    val s = st
+    if (s != null && !s.enabled) return  // Plex isn't set up: nothing to show
+    SettingsCard("Plex", plexWebhookLine(s, error)) {
+        Text("With Plex Pass, Plex tells Crate the moment a track changes, so the Now playing widget updates " +
+            "straight away instead of checking every 30 seconds, and imports are checked as soon as Plex adds them.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (s?.registered == false) {
+            OutlinedButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    try { api.setUpPlexWebhook(); tick++ } catch (e: Exception) { error = e.message }
+                    busy = false
+                }
+            }) { Text(if (busy) "Setting up…" else "Turn on instant updates") }
+        }
+    }
+}
+
+internal fun plexWebhookLine(s: PlexWebhook?, error: String? = null): String = when {
+    s == null || error != null -> error ?: "Checking…"
+    s.registered == null -> "Can't reach plex.tv to check instant updates"
+    s.registered != true -> "Instant updates are off: the widget checks every 30 seconds while music plays"
+    s.lastEventAt != null -> "Instant updates are on: Plex last called ${ago(s.lastEventAt)}"
+    else -> "Instant updates are on (waiting for Plex: play something)"
 }
 
 /** "Checked 2 days ago: 3 new", with Check now. Polls while a check runs. */

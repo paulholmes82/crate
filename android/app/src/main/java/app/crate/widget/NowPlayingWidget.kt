@@ -57,6 +57,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.crate.MainActivity
 import app.crate.R
+import app.crate.push.Push
 import app.crate.data.Api
 import app.crate.data.NowPlaying
 import app.crate.data.Prefs
@@ -80,9 +81,13 @@ object WidgetData {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }.getOrNull()
 
-    /** How soon to look again: often while music plays and the screen is on, rarely otherwise. */
-    fun nextRefreshSeconds(state: WidgetState, screenOn: Boolean): Long = when {
+    /**
+     * How soon to look again: often while music plays and the screen is on, rarely otherwise. When Plex's webhook
+     * is live and pushes reach the phone, every change arrives as a push, so this is only a backstop.
+     */
+    fun nextRefreshSeconds(state: WidgetState, screenOn: Boolean, pushed: Boolean = false): Long = when {
         state.data?.sessions?.any { it.playing } != true -> 15 * 60
+        pushed && state.data.live -> 10 * 60
         !screenOn -> 5 * 60
         else -> 30
     }
@@ -140,8 +145,17 @@ class WidgetRefresh(context: Context, params: WorkerParameters) : CoroutineWorke
         fun schedule(context: Context, state: WidgetState) {
             val screenOn = context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
             val req = OneTimeWorkRequestBuilder<WidgetRefresh>()
-                .setInitialDelay(WidgetData.nextRefreshSeconds(state, screenOn), TimeUnit.SECONDS).build()
+                .setInitialDelay(WidgetData.nextRefreshSeconds(state, screenOn, Push.instant(context)),
+                    TimeUnit.SECONDS).build()
             runCatching { WorkManager.getInstance(context).enqueueUniqueWork(NAME, ExistingWorkPolicy.REPLACE, req) }
+        }
+
+        /** Redraw now (a push said Plex's playback changed). Replaces the pending timed refresh. */
+        fun now(context: Context) {
+            val req = OneTimeWorkRequestBuilder<WidgetRefresh>().build()
+            runCatching {
+                WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(NAME, ExistingWorkPolicy.REPLACE, req)
+            }
         }
     }
 }
