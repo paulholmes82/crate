@@ -19,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ShoppingBag
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -166,7 +168,8 @@ fun PicksScreen(api: Api, initialWeek: String?, initialTitle: String? = null, on
                     }) {
                         scope.launch {
                             try {
-                                val job = api.create(Album(id = pick.mbid.orEmpty(), title = pick.album, artist = pick.artist))
+                                val job = api.create(Album(id = pick.mbid.orEmpty(), title = pick.album, artist = pick.artist),
+                                    origin = app.crate.data.pickOrigin(d.title))
                                 requested[pick.id] = job.id
                                 onMessage("Getting ${pick.album}")
                             } catch (e: Exception) {
@@ -202,6 +205,7 @@ private fun PickCard(pick: Pick, justRequested: Int?, onOpen: () -> Unit, onHide
                     val critic = listOfNotNull(pick.outlet, pick.score).joinToString(" · ")
                     if (critic.isNotEmpty()) Text(critic, style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.tertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (!owned) LidarrNote(pick.lidarr)
                 }
             }
             pick.blurb?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
@@ -212,6 +216,9 @@ private fun PickCard(pick: Pick, justRequested: Int?, onOpen: () -> Unit, onHide
                         Text("Review")
                     }
                 }
+                IconButton(onClick = {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.crate.data.bandcampSearch(pick.artist, pick.album))))
+                }) { Icon(Icons.Outlined.ShoppingBag, "Buy on Bandcamp") }
                 Spacer(Modifier.weight(1f))
                 when {
                     owned -> InLibraryBadge(pick.inLibrary != "name")

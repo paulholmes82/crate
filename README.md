@@ -54,6 +54,16 @@ searches in step 7.
   EPs, newest first, with what you have marked and **Get the N you don't have**.
 - **Share to Crate:** share a Spotify, Apple Music, Bandcamp, Deezer, Tidal or YouTube link to Crate and it opens
   that album's page.
+- **For you** (in Picks, weekly): "Because you play X" (similar artists from ListenBrainz) and "Rated highly,
+  few albums" (from your Plex ratings). New releases from your artists come most-played first.
+- **Your library** (Settings → Library): albums only as MP3, missing tracks, and **never played** (fetched over a
+  month ago, not played since; a quiet monthly notification too).
+- **Buy on Bandcamp** on album pages and picks. **Search** falls back to Deezer and Apple Music when MusicBrainz is
+  busy or doesn't know an album.
+- **Plex:** each album Crate files goes into a "From Crate" collection, labelled with where it came from, and gets
+  synced lyrics (`.lrc`, from LRCLIB) for Plexamp.
+- **Artist pages** show upcoming shows near you (needs `CRATE_TICKETMASTER_API_KEY`), and albums Lidarr is already
+  looking for are marked everywhere (needs `CRATE_LIDARR_API_KEY`).
 - **Upgrades** (Settings → Library): albums you only have as MP3, and albums missing tracks, most played first,
   each with **Get FLAC** / **Get the rest**. The old copy is moved to `.crate-replaced` in the library, not deleted.
 - **Find:** search MusicBrainz, then tap **Get**. The filter chips narrow it: Albums / EPs / Singles, Studio only,
@@ -185,6 +195,22 @@ Plex → **Turn on instant updates** makes it update the moment a track changes.
 **Checked in Plex:** a few minutes after filing an album, Crate checks Plex shows it under the right artist, with
 its cover and every track, and notifies you (with a link to the album in Plex) if not.
 
+### Lidarr and tour dates (optional)
+
+Both read keys that are already in `~/docker/.env` (for Lidarr and the Mac's tour alerts). Pass them to Crate in
+`docker-compose.yml`, under the crate service's `environment:`, without copying the values anywhere:
+
+```yaml
+      - CRATE_LIDARR_API_KEY=${LIDARR_API_KEY}
+      - CRATE_TICKETMASTER_API_KEY=${TICKETMASTER_API_KEY}
+```
+
+Crate reads Lidarr's albums every half hour (`CRATE_LIDARR_URL`, default `http://lidarr:8686`) and marks the ones
+Lidarr is looking for. Artist pages show upcoming shows near the places in `CRATE_TOUR_PLACES`
+(`name:lat:lon:miles;...`, default Silverstone, London and Birmingham, as the tour alerts use).
+
+**Mac memory on the status card:** see [host/README.md](host/README.md).
+
 ### Away from home (Cloudflare)
 
 This uses the same pattern as Reads and The Long Run.
@@ -231,6 +257,8 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | POST | `/library/scan` | Rescan now (in the background; only changed folders are re-read) |
 | GET | `/status` | Soulseek, the drives, Plex, the Mac's memory (see `host/README.md`) and Crate's own: ok / warn / bad |
 | GET | `/library/upgrades` | Albums only as MP3/AAC, and albums missing tracks, most played in Plex first |
+| GET | `/library/unplayed` | Albums Crate filed over a month ago that you've never played in Plex |
+| GET | `/artists/tours?name=` | Upcoming shows near you (Ticketmaster), soonest first |
 | POST | `/library/upgrade` | `{path, want: flac\|complete}`: an upgrade request; the old copy goes to `.crate-replaced` |
 | GET | `/artists?name=` | An artist's albums and EPs, marked In library / requested (or `{choose}` if ambiguous) |
 | POST | `/artists/choose` | Which artist a name means, remembered |

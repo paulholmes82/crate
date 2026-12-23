@@ -127,4 +127,30 @@ class ArtistScreenTest {
         assertEquals(Incoming.Artist("GLOK & Timothy Clerkin"), parse(intent))
         assertEquals(null, parse(Intent(Intent.ACTION_VIEW, Uri.parse("crate://artist?name="))))
     }
+
+    @Test
+    fun showsTourDatesAndWhatLidarrIsAfter() {
+        server.enqueue(MockResponse().setBody("""{"id":"hm","name":"Hammock","tours":true,"albums":[
+            {"id":"rg-1","title":"Raising Your Voice","artist":"Hammock","year":"2006","type":"Album","studio":true,
+             "lidarr":"wanted"}]}"""))
+        server.enqueue(MockResponse().setBody("""{"enabled":true,"shows":[
+            {"date":"2099-03-02","name":"Hammock","venue":"Union Chapel","city":"London","near":"London","url":"https://tm/1"}]}"""))
+        rule.setContent { CrateTheme {
+            ArtistScreen(api(), "Hammock", null, onAlbum = {}, onMessage = {}, onBack = {})
+        } }
+        waitFor("Playing near you")
+        rule.onNodeWithText("Mon 2 Mar 2099 · Union Chapel, London").assertIsDisplayed()
+        rule.onNodeWithText("Lidarr is looking for this too").assertIsDisplayed()
+        server.takeRequest(1, TimeUnit.SECONDS)
+        assertEquals("Hammock", server.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("name"))
+    }
+
+    @Test
+    fun tourLinesAndLidarrWording() {
+        val s = app.crate.data.TourShow(date = "2027-01-10", venue = "O2 Institute", city = "Birmingham")
+        assertEquals("Sun 10 Jan · O2 Institute, Birmingham", app.crate.data.showLine(s, thisYear = 2027))
+        assertEquals("Sun 10 Jan 2027 · O2 Institute, Birmingham", app.crate.data.showLine(s, thisYear = 2026))
+        assertEquals("Lidarr has this", app.crate.data.lidarrNote("has"))
+        assertEquals(null, app.crate.data.lidarrNote(null))
+    }
 }

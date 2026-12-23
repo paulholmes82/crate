@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -157,6 +158,7 @@ private fun AlbumBody(api: Api, a: AlbumDetail, justRequested: Int?, busy: Boole
                     Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(top = 4.dp))
                 }
+                if (!owned) LidarrNote(a.lidarr, Modifier.padding(top = 4.dp))
                 Spacer(Modifier.height(16.dp))
                 when {
                     owned -> InLibraryBadge(a.inLibrary != "name")
@@ -168,6 +170,12 @@ private fun AlbumBody(api: Api, a: AlbumDetail, justRequested: Int?, busy: Boole
                     else -> Button(onClick = onGet, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Get") }
                 }
                 if (owned) PlayInPlexamp(api, a.artist, a.title, Modifier.padding(top = 8.dp))
+                TextButton(onClick = {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(app.crate.data.bandcampSearch(a.artist, a.title))))
+                }) {
+                    Icon(Icons.Outlined.ShoppingBag, null, Modifier.padding(end = 6.dp))
+                    Text("Buy on Bandcamp")
+                }
                 if (owned && requestId != null) TextButton(onClick = { onOpenRequest(requestId) }) { Text("Open request") }
             }
         }

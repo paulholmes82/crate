@@ -116,7 +116,7 @@ class NotificationsTest {
     fun everyKindHasAChannel_andChannelsAreCreated() {
         Notify.ensureChannels(app)
         val ids = nm.notificationChannels.map { it.id }.toSet()
-        assertEquals(setOf("in_library", "needs_you", "waiting", "gave_up", "downloading", "new_picks", "plex_check", "other"), ids)
+        assertEquals(setOf("in_library", "needs_you", "waiting", "gave_up", "downloading", "new_picks", "plex_check", "library", "other"), ids)
         assertEquals(NotificationManager.IMPORTANCE_MIN, nm.getNotificationChannel("downloading").importance)
     }
 

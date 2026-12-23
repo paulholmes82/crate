@@ -84,6 +84,14 @@ fun ArtistScreen(api: Api, name: String?, id: String?, onAlbum: (Album) -> Unit,
         runCatching { api.artist(name, pickedId) }
             .onSuccess { page = it }.onFailure { error = it.message ?: "Couldn't load the artist" }
     }
+    var shows by remember { mutableStateOf<List<app.crate.data.TourShow>>(emptyList()) }
+    val loaded = page
+    LaunchedEffect(loaded?.id, loaded?.tours) {
+        if (loaded?.tours == true && loaded.name.isNotBlank()) {
+            shows = runCatching { api.tours(loaded.name).shows }.getOrDefault(emptyList())  // nice to have: quiet on failure
+        }
+    }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     fun getOne(a: Album) = scope.launch {
         runCatching { api.create(a) }.onSuccess { requested[a.id] = it.id; onMessage("Getting ${a.title}") }
@@ -114,6 +122,21 @@ fun ArtistScreen(api: Api, name: String?, id: String?, onAlbum: (Album) -> Unit,
                                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(summary(p.albums), style = MaterialTheme.typography.bodyMedium)
+                            if (shows.isNotEmpty()) {
+                                Text("Playing near you", style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.padding(top = 8.dp))
+                                shows.take(5).forEach { s ->
+                                    Text(app.crate.data.showLine(s), style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.testTag("show").clickable(enabled = s.url != null,
+                                            onClickLabel = "Tickets") {
+                                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse(s.url)))
+                                        })
+                                }
+                                if (shows.size > 5) Text("and ${shows.size - 5} more",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Show.entries.forEach { s ->
                                     FilterChip(selected = show == s, onClick = { show = s }, label = { Text(s.label) })

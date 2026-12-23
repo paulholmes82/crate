@@ -80,7 +80,9 @@ class PicksTest {
         server.takeRequest(1, TimeUnit.SECONDS) // the list
         val get = server.takeRequest(1, TimeUnit.SECONDS)!!
         assertEquals("/requests", get.requestUrl!!.encodedPath)
-        assertEquals(true, "\"release_group_mbid\":\"rg-3\"" in get.body.readUtf8())
+        val sent = get.body.readUtf8()
+        assertEquals(true, "\"release_group_mbid\":\"rg-3\"" in sent)
+        assertEquals(true, "\"origin\":\"picks\"" in sent)  // so Plex labels it "Crate: Picks"
 
         rule.onNode(hasTestTag("pick-2")).performClick() // any pick opens its album page
         assertEquals(2, opened?.id)

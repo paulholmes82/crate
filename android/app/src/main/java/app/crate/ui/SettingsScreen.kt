@@ -237,7 +237,7 @@ private fun LibraryCard(api: Api, onUpgrades: () -> Unit) {
                 try { st = api.rescanLibrary(); tick++ } catch (e: Exception) { error = e.message }
             }
         }) { Text("Rescan now") }
-        OutlinedButton(onClick = onUpgrades) { Text("Upgrades: MP3s and missing tracks") }
+        OutlinedButton(onClick = onUpgrades) { Text("MP3s, missing tracks, never played") }
     }
 }
 

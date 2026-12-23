@@ -73,6 +73,25 @@ class UpgradesTest {
     }
 
     @Test
+    fun theNeverPlayedTabListsWhatYouHaventPlayed() {
+        val old = System.currentTimeMillis() / 1000.0 - 70 * 86400
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {  // both lists load at once
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = when (request.requestUrl!!.encodedPath) {
+                "/library/unplayed" -> MockResponse().setBody("""{"plex":true,"albums":[{"request_id":9,"artist":"Hammock",
+                    "album":"Mysterium","origin":"picks","filed_at":$old}]}""")
+                else -> MockResponse().setBody("""{"lossy":[],"incomplete":[],"checked":0,"to_check":0,"unread":0}""")
+            }
+        }
+        var opened: Int? = null
+        rule.setContent { CrateTheme { UpgradesScreen(api(), onOpenRequest = { opened = it }, onMessage = {}, show = "unplayed") } }
+        rule.waitUntil(5000) { rule.onAllNodes(hasText("Mysterium")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Never played (1)").assertIsDisplayed()
+        rule.onNodeWithText("Fetched 2 months ago · from Picks").assertIsDisplayed()
+        rule.onNodeWithText("Request").performClick()
+        assertEquals(9, opened)
+    }
+
+    @Test
     fun theLinesTheyShow() {
         assertEquals("FLAC · 1 track · played once", upgradeDetail(UpgradeItem("p", tracks = 1, fmt = "flac", plays = 1), false))
         assertEquals("The library scan is counting tracks: 1,540 albums to go.", checkingLine(LibraryUpgrades(unread = 1540)))
@@ -80,6 +99,10 @@ class UpgradesTest {
         assertEquals("↑ Get the FLAC", upgradeLine(UpgradeOffer("flac", "p")))
         assertEquals("↑ FLAC on its way", upgradeLine(UpgradeOffer("flac", "p", requestId = 3)))
         assertEquals("↑ Get the rest of this album", upgradeLine(UpgradeOffer("complete", "p")))
+        assertEquals("new release", app.crate.data.pickOrigin("From your artists"))
+        assertEquals("picks", app.crate.data.pickOrigin("Music Picks"))
+        assertEquals("https://bandcamp.com/search?item_type=a&q=Hammock+Mysterium",
+            app.crate.data.bandcampSearch("Hammock", "Mysterium"))
     }
 
     @Test

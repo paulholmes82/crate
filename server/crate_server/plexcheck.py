@@ -8,12 +8,13 @@ a minute or two. Only problems are notified; a good import is just noted in the 
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
 import httpx
 
-from .library import norm
+from .library import key, norm
 
 log = logging.getLogger(__name__)
 
@@ -38,14 +39,25 @@ def problems(found: dict | None, artist: str, tracks: int) -> list[str]:
     return out
 
 
+SHELF = "From Crate"
+ORIGIN_LABELS = {"request": "Requested", "picks": "Picks", "new release": "New release", "for you": "For you",
+                 "upgrade": "Upgrade"}
+
+
+def shelf_label(origin: str | None) -> str:
+    """The Plex label for an album Crate filed: "Crate: Picks", or just "Crate" for requests from before 0.10."""
+    return f"Crate: {ORIGIN_LABELS[origin]}" if origin in ORIGIN_LABELS else "Crate"
+
+
 class PlexChecks:
     FIRST_S = 180   # after the scan request
     AGAIN_S = 600   # between tries
     TRIES = 3       # so about 25 minutes before a problem is reported
 
-    def __init__(self, db, plex, notifier, clock=time.time, link=None):
+    def __init__(self, db, plex, notifier, clock=time.time, link=None, shelf: bool = True):
         self.db, self.plex, self.notifier, self.clock = db, plex, notifier, clock
         self.link = link or (lambda job_id: None)
+        self.shelf = shelf
         self.db.c.executescript(SCHEMA)
 
     def schedule(self, job_id: int, artist: str, album: str, tracks: int) -> None:
@@ -87,6 +99,8 @@ class PlexChecks:
                 self._again(job_id, tries)
             return
         wrong = problems(found, c["artist"], c["tracks"])
+        if found and found.get("key"):
+            await self.shelve(job_id, found["key"])
         if not wrong:
             self._done(job_id, f"Plex has it: {found['tracks']} tracks under {found['artist']}, with its cover")
             return
@@ -103,6 +117,44 @@ class PlexChecks:
         url = found["url"] if found else self.link(job_id)
         await self.notifier.send(f"Check in Plex: {c['artist']} – {c['album']}", body, tags=["mag"], click=url,
                                  kind="plex_check", job=self.db.job(job_id), extra={"url": url} if url else None)
+
+    async def shelve(self, job_id: int, rating_key: str) -> bool:
+        """Puts a filed album on Plex's From Crate shelf: the collection, plus a label saying where it came from."""
+        if not self.shelf:
+            return False
+        job = self.db.job(job_id)
+        if not job or job["shelved"]:
+            return False
+        try:
+            await self.plex.add_tags(rating_key, collection=SHELF, label=shelf_label(job["origin"]))
+        except Exception as e:
+            log.warning("couldn't add job %s to Plex's %s collection: %s", job_id, SHELF, e)
+            return False
+        self.db.update_job(job_id, shelved=1)
+        self.db.log(job_id, f"added to Plex's “{SHELF}” collection ({shelf_label(job['origin'])})")
+        return True
+
+    async def backfill_shelf(self, pause_s: float = 0.5) -> int:
+        """Puts albums Crate filed before 0.10 on the shelf too, once: matched by name against Plex's albums."""
+        if not self.shelf or not self.plex or not self.plex.enabled:
+            return 0
+        todo = [dict(r) for r in self.db.c.execute(
+            "SELECT id, artist, album FROM jobs WHERE status='imported' AND shelved IS NULL ORDER BY id")]
+        if not todo:
+            return 0
+        stats = await self.plex.album_stats()
+        done = 0
+        for j in todo:
+            found = stats.get(key(j["artist"], j["album"]) or "")
+            if not found:
+                self.db.update_job(j["id"], shelved=0)
+                continue
+            if await self.shelve(j["id"], found["key"]):
+                done += 1
+                if pause_s:
+                    await asyncio.sleep(pause_s)
+        log.info("put %s earlier albums on Plex's %s shelf", done, SHELF)
+        return done
 
     def _again(self, job_id: int, tries: int) -> None:
         self.db.c.execute("UPDATE plex_checks SET tries=?, due_at=? WHERE job_id=?",

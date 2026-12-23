@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -35,6 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.crate.data.Api
 import app.crate.data.LibraryUpgrades
+import app.crate.data.UnplayedAlbum
+import app.crate.data.Unplayed
 import app.crate.data.UpgradeItem
 import kotlinx.coroutines.launch
 
@@ -43,6 +47,17 @@ internal fun upgradeDetail(a: UpgradeItem, gaps: Boolean): String = listOfNotNul
     if (gaps) "${a.tracks} of ${a.expected} tracks" else a.fmt?.uppercase(),
     if (gaps) a.fmt?.uppercase() else a.tracks?.let { if (it == 1) "1 track" else "$it tracks" },
     when (a.plays) { 0 -> null; 1 -> "played once"; else -> "played ${a.plays} times" },
+).joinToString(" · ")
+
+private enum class Tab { Mp3, Gaps, Unplayed }
+
+/** "Fetched 3 months ago · from Picks". */
+internal fun unplayedDetail(a: UnplayedAlbum): String = listOfNotNull(
+    "Fetched ${ago(a.filedAt)}",
+    when (a.origin) {
+        "picks" -> "from Picks"; "new release" -> "a new release"; "for you" -> "from For you"
+        "request" -> "you asked for it"; else -> null
+    },
 ).joinToString(" · ")
 
 internal fun checkingLine(u: LibraryUpgrades): String? = when {
@@ -57,11 +72,18 @@ internal fun checkingLine(u: LibraryUpgrades): String? = when {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun UpgradesScreen(api: Api, onOpenRequest: (Int) -> Unit, onMessage: (String) -> Unit, modifier: Modifier = Modifier) {
+fun UpgradesScreen(api: Api, onOpenRequest: (Int) -> Unit, onMessage: (String) -> Unit, modifier: Modifier = Modifier,
+                   show: String? = null) {
     var data by remember { mutableStateOf<LibraryUpgrades?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var load by remember { mutableStateOf(0) }
-    var gaps by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(when (show) { "gaps" -> Tab.Gaps; "unplayed" -> Tab.Unplayed; else -> Tab.Mp3 }) }
+    val gaps = tab == Tab.Gaps
+    var unplayed by remember { mutableStateOf<Unplayed?>(null) }
+    LaunchedEffect(tab == Tab.Unplayed, load) {
+        if (tab == Tab.Unplayed) runCatching { api.unplayed() }.onSuccess { unplayed = it }
+            .onFailure { onMessage(it.message ?: "Couldn't load the never-played list") }
+    }
     val asked = remember { mutableStateMapOf<String, Int>() }
     val scope = rememberCoroutineScope()
     LaunchedEffect(load) {
@@ -72,20 +94,47 @@ fun UpgradesScreen(api: Api, onOpenRequest: (Int) -> Unit, onMessage: (String) -
         u != null -> LazyColumn(modifier.fillMaxSize().testTag("upgrades"), contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = !gaps, onClick = { gaps = false }, label = { Text("Only as MP3 (${u.lossy.size})") })
-                        FilterChip(selected = gaps, onClick = { gaps = true }, label = { Text("Missing tracks (${u.incomplete.size})") })
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = tab == Tab.Mp3, onClick = { tab = Tab.Mp3 }, label = { Text("Only as MP3 (${u.lossy.size})") })
+                        FilterChip(selected = gaps, onClick = { tab = Tab.Gaps }, label = { Text("Missing tracks (${u.incomplete.size})") })
+                        FilterChip(selected = tab == Tab.Unplayed, onClick = { tab = Tab.Unplayed },
+                            label = { Text(unplayed?.let { "Never played (${it.albums.size})" } ?: "Never played") })
                     }
-                    Text(if (gaps) "Albums with fewer tracks than any release of them on MusicBrainz. Get the rest " +
+                    if (tab == Tab.Unplayed) Text("Albums Crate fetched over a month ago that you haven't played in " +
+                        "Plex since, oldest first, to help you prune. Crate never deletes anything.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else Text(if (gaps) "Albums with fewer tracks than any release of them on MusicBrainz. Get the rest " +
                         "fetches the whole album again, in FLAC if yours is FLAC."
                     else "Get the FLAC asks for a FLAC copy only. Albums you play most in Plex come first.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("When the new copy is filed, the old one is moved to .crate-replaced in the library, not deleted.",
+                    if (tab != Tab.Unplayed) Text("When the new copy is filed, the old one is moved to .crate-replaced in the library, not deleted.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (gaps) checkingLine(u)?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
+            }
+            if (tab == Tab.Unplayed) {
+                val un = unplayed
+                when {
+                    un == null -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                    !un.plex -> item { Text("Needs Plex: set CRATE_PLEX_TOKEN on the server.", Modifier.padding(16.dp)) }
+                    un.albums.isEmpty() -> item { Text("You've played everything Crate fetched. Nice.", Modifier.padding(16.dp)) }
+                    else -> items(un.albums, key = { "u${it.requestId}" }) { a ->
+                        ListItem(
+                            headlineContent = { Text(a.album, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = {
+                                Column {
+                                    Text(a.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(unplayedDetail(a), style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            },
+                            trailingContent = { OutlinedButton(onClick = { onOpenRequest(a.requestId) }) { Text("Request") } },
+                        )
+                    }
+                }
+                return@LazyColumn
             }
             val list = if (gaps) u.incomplete else u.lossy
             if (list.isEmpty()) item {

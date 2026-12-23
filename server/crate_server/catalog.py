@@ -78,6 +78,13 @@ class Deezer(_Source):
                 return hit
         return None
 
+    async def search(self, q: str, limit: int = 20) -> list[dict]:
+        """Free-text album search, for the app when MusicBrainz can't help (search-result shape)."""
+        data = await self._get(f"{self.base}/search/album", {"q": q, "limit": limit})
+        return [{"id": f"deezer:{a['id']}", "title": a["title"], "artist": a.get("artist", {}).get("name", ""),
+                 "year": None, "date": None, "type": _type(a.get("record_type")), "cover_url": a.get("cover_medium"),
+                 "source": self.name} for a in data.get("data", [])]
+
     async def album(self, id_: str) -> tuple[dict, Release]:
         n = id_.split(":", 1)[1]
         a = await self._get(f"{self.base}/album/{n}")
@@ -127,6 +134,19 @@ class ITunes(_Source):
                           "date": (c.get("releaseDate") or "")[:10] or None,
                           "cover_url": _itunes_art(c.get("artworkUrl100")), "tracks": c.get("trackCount")})
         return self._best(artist, album, items)
+
+    async def search(self, q: str, limit: int = 20) -> list[dict]:
+        data = await self._get(f"{self.base}/search", {"term": q, "entity": "album", "limit": limit,
+                                                       "country": self.country})
+        out = []
+        for c in data.get("results", []):
+            name = c.get("collectionName", "")
+            date = (c.get("releaseDate") or "")[:10] or None
+            out.append({"id": f"itunes:{c['collectionId']}", "title": _SUFFIX.sub("", name),
+                        "artist": c.get("artistName", ""), "year": date[:4] if date else None, "date": date,
+                        "type": _it_type(name), "cover_url": _itunes_art(c.get("artworkUrl100")),
+                        "source": self.name})
+        return out
 
     async def album(self, id_: str) -> tuple[dict, Release]:
         n = id_.split(":", 1)[1]
@@ -242,6 +262,26 @@ class Catalogs:
             if hit:
                 return hit
         return None
+
+    async def search(self, q: str, limit: int = 20) -> list[dict]:
+        """Deezer's and Apple Music's results together (Deezer first, the same album once), for when MusicBrainz is
+        busy or doesn't know it. Sources that are down are skipped."""
+        from .library import key
+        out, seen = [], set()
+        for s in self.sources:
+            if not hasattr(s, "search"):
+                continue
+            try:
+                found = await s.search(q, limit)
+            except Exception as e:
+                log.warning("%s search failed for %r: %s", s.name, q, e)
+                continue
+            for a in found:
+                k = key(a["artist"], a["title"])
+                if k and k not in seen:
+                    seen.add(k)
+                    out.append(a)
+        return out
 
     async def album(self, id_: str) -> tuple[dict, Release]:
         source = self.by_name.get(id_.split(":", 1)[0])

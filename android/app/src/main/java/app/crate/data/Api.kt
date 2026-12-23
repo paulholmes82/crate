@@ -106,6 +106,10 @@ data class Album(
     @SerialName("request_status") val requestStatus: String? = null,
     /** On artist pages: false for live albums, compilations, remixes and the like. */
     val studio: Boolean = true,
+    /** Search results from Deezer or Apple Music, when MusicBrainz was busy or didn't know the album. */
+    val source: String? = null,
+    /** "has" or "wanted" when Lidarr already has this album or is looking for it. */
+    val lidarr: String? = null,
 )
 
 /** An artist's page: their albums and EPs, newest first. With [choose] set, the name could be several artists. */
@@ -119,6 +123,8 @@ data class ArtistPage(
     @SerialName("in_library") val inLibrary: Int = 0,
     val gaps: Int = 0,
     val choose: List<ArtistOption>? = null,
+    /** Whether the server can look up tour dates (it has a Ticketmaster key). */
+    val tours: Boolean = false,
 )
 
 @Serializable
@@ -186,6 +192,63 @@ data class UpgradeItem(
 @Serializable
 data class UpgradeAsk(val path: String, val want: String)
 
+/** GET /library/unplayed: albums Crate filed over a month ago that you've never played in Plex. */
+@Serializable
+data class Unplayed(val albums: List<UnplayedAlbum> = emptyList(), val plex: Boolean = true)
+
+@Serializable
+data class UnplayedAlbum(
+    @SerialName("request_id") val requestId: Int,
+    val artist: String,
+    val album: String,
+    @SerialName("rg_mbid") val rgMbid: String? = null,
+    val origin: String? = null,
+    @SerialName("filed_at") val filedAt: Double,
+)
+
+/** The issue a pick is in, as a request origin: the server labels the album in Plex with it. */
+fun pickOrigin(title: String?): String = when (title) {
+    "From your artists" -> "new release"
+    "For you" -> "for you"
+    else -> "picks"
+}
+
+/** What to say about an album Lidarr knows: null when it doesn't, or the album is already yours. */
+fun lidarrNote(state: String?): String? = when (state) {
+    "wanted" -> "Lidarr is looking for this too"
+    "has" -> "Lidarr has this"
+    else -> null
+}
+
+/** GET /artists/tours: upcoming shows near you, soonest first. */
+@Serializable
+data class Tours(val enabled: Boolean = false, val shows: List<TourShow> = emptyList())
+
+@Serializable
+data class TourShow(
+    val date: String? = null,
+    val time: String? = null,
+    val name: String? = null,
+    val venue: String? = null,
+    val city: String? = null,
+    val near: String? = null,
+    val url: String? = null,
+)
+
+/** "Tue 2 Mar 2027 · Venue, City" (the year only when it isn't this year). */
+fun showLine(s: TourShow, thisYear: Int = java.time.LocalDate.now().year): String {
+    val day = runCatching { java.time.LocalDate.parse(s.date) }.getOrNull()?.let { d ->
+        val fmt = if (d.year == thisYear) "EEE d MMM" else "EEE d MMM yyyy"
+        d.format(java.time.format.DateTimeFormatter.ofPattern(fmt, java.util.Locale.UK))
+    } ?: s.date
+    val place = listOfNotNull(s.venue, s.city).joinToString(", ")
+    return listOfNotNull(day, place.ifBlank { null }).joinToString(" · ")
+}
+
+/** Bandcamp's album search, for buying from the artist. */
+fun bandcampSearch(artist: String, album: String): String =
+    "https://bandcamp.com/search?item_type=a&q=" + java.net.URLEncoder.encode("$artist $album".trim(), "UTF-8")
+
 /** GET /status: each check is ok, warn, bad or unknown; held says why new downloads are waiting, if they are. */
 @Serializable
 data class ServerStatus(
@@ -235,6 +298,7 @@ data class AlbumDetail(
     @SerialName("in_library") val inLibrary: String? = null,
     @SerialName("request_id") val requestId: Int? = null,
     @SerialName("request_status") val requestStatus: String? = null,
+    val lidarr: String? = null,
 )
 
 /** "Deezer" for "deezer", and so on. */
@@ -265,6 +329,7 @@ data class Pick(
     @SerialName("in_library") val inLibrary: String? = null,
     @SerialName("request_id") val requestId: Int? = null,
     @SerialName("request_status") val requestStatus: String? = null,
+    val lidarr: String? = null,
 )
 
 @Serializable
@@ -376,6 +441,8 @@ data class NewRequest(
     @SerialName("release_group_mbid") val releaseGroupMbid: String? = null,
     val artist: String = "",
     val album: String = "",
+    /** Where it came from, for the label on Plex's From Crate shelf: picks, new release or for you. */
+    val origin: String? = null,
 )
 
 @Serializable
@@ -621,8 +688,9 @@ class Api(private val prefs: Prefs) {
         f.yearTo?.let { put("year_to", it.toString()) }
         if (f.studioOnly) put("studio_only", "true")
     })
-    suspend fun create(album: Album): Job =
-        post("requests", json.encodeToString(NewRequest(album.id.ifBlank { null }, album.artist, album.title)))
+    suspend fun create(album: Album, origin: String? = null): Job =
+        post("requests", json.encodeToString(NewRequest(album.id.ifBlank { null }, album.artist, album.title, origin)))
+    suspend fun unplayed(): Unplayed = get("library/unplayed")
     suspend fun createByMbid(mbid: String): Job = post("requests", json.encodeToString(NewRequest(mbid)))
     suspend fun status(): ServerStatus = get("status")
     suspend fun upgrades(): LibraryUpgrades = get("library/upgrades")
@@ -633,6 +701,7 @@ class Api(private val prefs: Prefs) {
     suspend fun artist(name: String?, id: String? = null): ArtistPage = get("artists", buildMap {
         if (!id.isNullOrBlank()) put("id", id) else put("name", name.orEmpty())
     })
+    suspend fun tours(name: String): Tours = get("artists/tours", mapOf("name" to name))
     suspend fun chooseArtist(name: String, option: ArtistOption) {
         post<kotlinx.serialization.json.JsonObject>("artists/choose", json.encodeToString(ArtistChoice(name, option.id, option.name)))
     }

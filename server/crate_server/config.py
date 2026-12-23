@@ -22,6 +22,18 @@ class Settings(BaseSettings):
     # downloads wait while swap is at swap_critical_gb or more (the OrbStack watchdog's level) or memory pressure
     # is critical.
     host_stats_path: str = "/data/host-stats.json"
+    # 0.10: put each album Crate files in a "From Crate" collection in Plex, labelled with where it came from
+    plex_shelf: bool = True
+    # 0.11: synced lyrics (.lrc) from LRCLIB for each album Crate files
+    lyrics: bool = True
+    # 0.11: Lidarr, so albums it already has or is after are marked (and not fetched twice). The API key is in
+    # Lidarr's Settings → General.
+    lidarr_url: str = "http://lidarr:8686"
+    lidarr_api_key: str = ""
+    # 0.11: tour dates on artist pages, from Ticketmaster's Discovery API (a free key), near these places:
+    # "name:lat:lon:radius_miles", separated by semicolons
+    ticketmaster_api_key: str = ""
+    tour_places: str = "Silverstone:52.0870:-1.0169:30;London:51.5074:-0.1278:20;Birmingham:52.4862:-1.8904:20"
     swap_warn_gb: float = 4
     swap_critical_gb: float = 5
     port: int = 8689

@@ -50,6 +50,8 @@ enum class Channel(val id: String, val label: String, val description: String, v
     NewPicks("new_picks", "New picks", "New albums from the artists in your library", NotificationManager.IMPORTANCE_DEFAULT),
     PlexCheck("plex_check", "Check in Plex", "Plex filed an album oddly (wrong artist, missing tracks or cover)",
         NotificationManager.IMPORTANCE_DEFAULT),
+    Library("library", "Never played", "Once a month: albums Crate fetched that you haven't played",
+        NotificationManager.IMPORTANCE_LOW),
     Other("other", "Other", "Tests and anything else", NotificationManager.IMPORTANCE_DEFAULT);
 
     companion object {
@@ -61,6 +63,7 @@ enum class Channel(val id: String, val label: String, val description: String, v
             "downloading" -> Downloading
             "new_picks" -> NewPicks
             "plex_check" -> PlexCheck
+            "unplayed" -> Library
             else -> Other
         }
     }

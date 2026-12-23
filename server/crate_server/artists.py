@@ -64,14 +64,14 @@ class Artists:
         """The app picked which artist a name means: use it from now on (for the new-releases check too)."""
         self._remember(norm(name), real_name, mbid)
 
-    async def page(self, mbid: str) -> dict:
+    async def page(self, mbid: str, background: bool = False) -> dict:
         """{"id", "name", "disambiguation", "albums": [...]}, albums newest first, as search results are."""
         row = self.c.execute("SELECT json, fetched_at FROM artist_pages WHERE mbid=?", (mbid,)).fetchone()
         if row and self.clock() - row[1] < CACHE_S:
             return json.loads(row[0])
-        a = await self.mb.artist(mbid)
+        a = await self.mb.artist(mbid, background=background)
         albums = []
-        for rg in await self.mb.artist_release_groups(mbid):
+        for rg in await self.mb.artist_release_groups(mbid, background=background):
             secondary = rg.get("secondary-types") or []
             albums.append({
                 "id": rg["id"], "title": rg["title"], "artist": _credit(rg) or a["name"],

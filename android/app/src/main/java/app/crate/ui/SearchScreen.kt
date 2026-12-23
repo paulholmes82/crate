@@ -247,13 +247,15 @@ internal fun AlbumItem(album: Album, justRequested: Int?, onOpen: () -> Unit, on
         headlineContent = { Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(listOfNotNull(album.artist, album.year, album.type).joinToString(" · "),
+                Text(listOfNotNull(album.artist, album.year, album.type,
+                    album.source?.let { "from ${app.crate.data.sourceName(it)}" }).joinToString(" · "),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 upcoming(album.date)?.let {
                     Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                 }
                 // An album you have that was also requested through Crate shows as in the library, not as a request.
                 if (status != null && !(owned && status == "imported")) StatusChip(status)
+                if (!owned) LidarrNote(album.lidarr)
             }
         },
         trailingContent = {
@@ -264,6 +266,14 @@ internal fun AlbumItem(album: Album, justRequested: Int?, onOpen: () -> Unit, on
             }
         },
     )
+}
+
+/** "Lidarr is looking for this too", in small print, when Lidarr knows the album. */
+@Composable
+internal fun LidarrNote(state: String?, modifier: Modifier = Modifier) {
+    app.crate.data.lidarrNote(state)?.let {
+        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary, modifier = modifier)
+    }
 }
 
 @Composable

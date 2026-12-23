@@ -86,6 +86,8 @@ sealed interface Incoming {
     data class Search(val text: String) : Incoming
     data class Picks(val week: String?, val title: String? = null) : Incoming
     data class Artist(val name: String) : Incoming
+    /** Settings → Library's lists: show is mp3, gaps or unplayed (the monthly never-played notification). */
+    data class Library(val show: String?) : Incoming
     /** Shared from another app: the server reads the link; [fallback] is the text to search for if it can't. */
     data class Share(val text: String, val fallback: String) : Incoming
 }
@@ -111,6 +113,7 @@ fun parse(intent: Intent?): Incoming? {
         "search" -> uri.getQueryParameter("q")?.let { Incoming.Search(it) }
         "picks" -> Incoming.Picks(uri.getQueryParameter("week"), uri.getQueryParameter("title"))
         "artist" -> uri.getQueryParameter("name")?.takeIf { it.isNotBlank() }?.let { Incoming.Artist(it) }
+        "upgrades" -> Incoming.Library(uri.getQueryParameter("show"))
         else -> null
     }
 }
@@ -149,7 +152,8 @@ internal object Routes {
     const val PICKS = "picks?week={week}&title={title}"
     const val ALBUM = "album?id={id}&artist={artist}&title={title}"
     const val ARTIST = "artist?name={name}&id={id}"
-    const val UPGRADES = "upgrades"
+    const val UPGRADES = "upgrades?show={show}"
+    fun upgrades(show: String? = null) = if (show.isNullOrBlank()) "upgrades" else "upgrades?show=${Uri.encode(show)}"
     fun artist(name: String, id: String? = null) =
         "artist?name=${Uri.encode(name)}" + (if (id != null) "&id=${Uri.encode(id)}" else "")
     fun album(id: String?, artist: String, title: String) =
@@ -204,6 +208,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
             is Incoming.Search -> nav.navigate(Routes.search(i.text)) { launchSingleTop = true }
             is Incoming.Picks -> nav.navigate(Routes.picks(i.week, i.title)) { popUpTo(Routes.REQUESTS) }
             is Incoming.Artist -> nav.navigate(Routes.artist(i.name)) { launchSingleTop = true }
+            is Incoming.Library -> nav.navigate(Routes.upgrades(i.show)) { launchSingleTop = true }
             is Incoming.Get -> try {
                 val job = if (i.mbid != null) api.createByMbid(i.mbid)
                 else api.create(Album(id = "", title = i.album, artist = i.artist))
@@ -250,7 +255,7 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                 Routes.SEARCH -> TopAppBar(title = { Text("Find music") }, actions = { overflow() })
                 Routes.PICKS -> TopAppBar(title = { Text("Picks") }, actions = { overflow() })
                 Routes.SETTINGS -> TopAppBar(title = { Text("Settings") }, navigationIcon = back)
-                Routes.UPGRADES -> TopAppBar(title = { Text("Upgrades") }, navigationIcon = back)
+                Routes.UPGRADES -> TopAppBar(title = { Text("Your library") }, navigationIcon = back)
                 else -> {}
             }
         },
@@ -305,12 +310,13 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
                     onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } },
                     onBack = { nav.popBackStack() }, modifier = Modifier.testTag("screen-artist"))
             }
-            composable(Routes.UPGRADES) {
+            composable(Routes.UPGRADES, arguments = listOf(navArgument("show") { type = NavType.StringType; nullable = true })) {
                 UpgradesScreen(api, onOpenRequest = { id -> nav.navigate(Routes.detail(id)) },
-                    onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } }, modifier = Modifier.testTag("screen-upgrades"))
+                    onMessage = { msg -> say(msg); scope.launch { jobs.refresh() } }, modifier = Modifier.testTag("screen-upgrades"),
+                    show = it.arguments?.getString("show"))
             }
             composable(Routes.SETTINGS) {
-                SettingsScreen(prefs, api, onUpgrades = { nav.navigate(Routes.UPGRADES) }, onSaved = {
+                SettingsScreen(prefs, api, onUpgrades = { nav.navigate(Routes.upgrades()) }, onSaved = {
                     say("Connected to Crate"); scope.launch { jobs.refresh() }
                     if (serverSet) Push.start(activity) else serverSet = true // tell the (new) server where to push
                 },

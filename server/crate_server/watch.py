@@ -37,7 +37,8 @@ def _day(t: float) -> str:
 
 class Watcher:
     def __init__(self, db, mb, library, picks, jobs_db, notifier, *, every_days: float = 7, types: str = "album,ep",
-                 back_days: int = 42, ahead_days: int = 183, pause_s: float = 2.0, clock=time.time):
+                 back_days: int = 42, ahead_days: int = 183, pause_s: float = 2.0, clock=time.time, plex=None):
+        self.plex = plex  # 0.10: new releases from the artists you play most come first
         self.c = db.c
         self.c.executescript(SCHEMA)
         self.mb, self.library, self.picks, self.jobs_db, self.notifier = mb, library, picks, jobs_db, notifier
@@ -139,6 +140,8 @@ class Watcher:
         jobs = self.jobs_db.jobs(limit=100000)
         asked_ids = {j["rg_mbid"] for j in jobs if j["rg_mbid"]}
         asked_names = {key(j["artist"], j["album"]) for j in jobs}
+        plays = await self.artist_plays()
+        artists.sort(key=lambda a: -plays.get(a[0], 0))  # stable: most albums next
         found: list[dict] = []
         for k, name, rg_ids, count in artists:
             try:
@@ -154,10 +157,14 @@ class Watcher:
                             continue
                         seen_ids.add(rg["id"])
                         seen_names.add(nk)
+                        played = plays.get(k, 0)
                         found.append({"artist": rg["artist"], "album": rg["title"], "mbid": rg["id"],
-                                      "type": rg["type"], "release_date": rg["date"],
+                                      "type": rg["type"], "release_date": rg["date"], "plays": played,
+                                      "score": f"{played} plays" if played else None,
                                       "blurb": f"New from {name}: you have {count} of their "
-                                               f"{'albums' if count != 1 else 'album'}."})
+                                               f"{'albums' if count != 1 else 'album'}"
+                                               + (f" and have played them {played} times in Plex." if played
+                                                  else ".")})
                         self.progress["found"] = len(found)
             except Exception as e:  # MusicBrainz hiccup on one artist: carry on with the rest, after a breather
                 log.warning("new-release check for %s failed: %s", name, e)
@@ -167,7 +174,24 @@ class Watcher:
             if self.pause_s:
                 await asyncio.sleep(self.pause_s)  # leave MusicBrainz room for searches from the app
         found.sort(key=lambda p: p["release_date"] or "", reverse=True)
+        found.sort(key=lambda p: -p["plays"])  # the artists you play most first, newest first within each
         return found
+
+    async def artist_plays(self) -> dict[str, int]:
+        """Plays in Plex per artist (normalised name); empty without Plex, or if Plex can't be reached."""
+        if not self.plex or not getattr(self.plex, "enabled", False):
+            return {}
+        try:
+            stats = await self.plex.album_stats()
+        except Exception as e:
+            log.warning("couldn't get play counts from Plex: %s", e)
+            return {}
+        out: dict[str, int] = {}
+        for s in stats.values():
+            k = norm(s["artist"])
+            if k:
+                out[k] = out.get(k, 0) + s["plays"]
+        return out
 
     async def _notify(self, week: str, found: list[dict]) -> None:
         if not self.notifier:

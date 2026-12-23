@@ -83,7 +83,8 @@ fun ago(ts: Double): String {
         s < 60 -> "just now"
         s < 3600 -> "${s / 60} min ago"
         s < 86400 -> "${s / 3600} h ago"
-        else -> "${s / 86400} d ago"
+        s < 60 * 86400 -> "${s / 86400} d ago"
+        else -> "${s / (30 * 86400)} months ago"
     }
 }
 
