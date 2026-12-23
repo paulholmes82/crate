@@ -528,7 +528,7 @@ class Api(private val prefs: Prefs) {
     suspend fun checkNewReleases(): WatchStatus = post("watch/run")
     suspend fun libraryStatus(): LibraryStatus = get("library/status")
     /** For the home-screen widget: what Plex is playing, and what Crate is downloading. */
-    suspend fun nowPlaying(): NowPlaying = get("nowplaying")
+    suspend fun nowPlaying(artSize: Int = 240): NowPlaying = get("nowplaying", mapOf("art" to artSize.toString()))
     /** previous, next, play or pause on a Plex player. */
     suspend fun playerCommand(playerId: String, command: String) {
         call("POST", "nowplaying/${java.net.URLEncoder.encode(playerId, "UTF-8")}/$command", body = "{}")

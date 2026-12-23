@@ -56,6 +56,22 @@ class WidgetTest {
     }
 
     @Test
+    fun withACoverItFillsTheWidgetAndTheControlsStay() = runGlanceAppWidgetUnitTest {
+        val cover = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        provideComposable {
+            WidgetContent(WidgetState(NowPlaying(enabled = true, sessions = listOf(playing),
+                downloading = listOf(Downloading(3, "Hammock", "Universalis", 4, 10))), covers = mapOf("6" to cover)))
+        }
+        onNode(hasContentDescription("Cover of Alliance")).assertExists()
+        onNode(hasTextEqualTo("Alliance")).assertExists()
+        onNode(hasTextEqualTo("GLOK")).assertExists()
+        onNode(hasContentDescription("Previous track")).assertExists()
+        onNode(hasContentDescription("Pause")).assertExists()
+        onNode(hasContentDescription("Next track")).assertExists()
+        onNode(hasText("↓ Hammock – Universalis  4/10")).assertExists()
+    }
+
+    @Test
     fun aPausedTrackOffersPlay() = runGlanceAppWidgetUnitTest {
         provideComposable { WidgetContent(WidgetState(NowPlaying(enabled = true, sessions = listOf(paused)))) }
         onNode(hasContentDescription("Play")).assertExists()

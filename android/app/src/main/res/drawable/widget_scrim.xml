@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Laid over the cover in the now-playing widget: clear at the top, dark at the bottom where the text sits. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="90"
+        android:startColor="#D9000000"
+        android:centerColor="#66000000"
+        android:centerY="0.45"
+        android:endColor="#14000000" />
+</shape>

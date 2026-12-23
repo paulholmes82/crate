@@ -49,12 +49,14 @@ import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.crate.MainActivity
+import app.crate.R
 import app.crate.data.Api
 import app.crate.data.NowPlaying
 import app.crate.data.Prefs
@@ -66,7 +68,7 @@ data class WidgetState(val data: NowPlaying? = null, val error: String? = null, 
 
 object WidgetData {
     suspend fun load(context: Context): WidgetState = try {
-        val d = Api(Prefs(context)).nowPlaying()
+        val d = Api(Prefs(context)).nowPlaying(artSize = 640)
         WidgetState(d, covers = d.sessions.mapNotNull { s -> s.art?.let { decode(it) }?.let { s.id to it } }.toMap())
     } catch (e: Exception) {
         WidgetState(error = e.message ?: "Can't reach Crate")
@@ -146,52 +148,76 @@ class WidgetRefresh(context: Context, params: WorkerParameters) : CoroutineWorke
 
 @Composable
 fun WidgetContent(state: WidgetState) {
+    val d = state.data
+    val first = d?.sessions?.firstOrNull()
+    val cover = first?.let { state.covers[it.id] }
+    when {
+        d == null -> Plain(state) { Message(state.error ?: "Can't reach Crate", "Tap to try again", refresh = true) }
+        !d.enabled -> Plain(state) { Message("Plex isn't set up on Crate's server", "Add the Plex token to Crate's settings") }
+        first == null -> Plain(state) { Message(d.error ?: "Nothing playing on Plex", "Tap to refresh", refresh = true) }
+        cover != null -> FullBleed(first, cover, d)
+        else -> Plain(state) { Playing(first, d, onCover = false) }
+    }
+}
+
+/** The cover fills the whole widget, faded to dark at the bottom, with white text and glass buttons over it. */
+@Composable
+private fun FullBleed(first: app.crate.data.PlexSession, cover: Bitmap, d: NowPlaying) {
+    Box(GlanceModifier.fillMaxSize().appWidgetBackground().cornerRadius(24.dp).background(Color.Black)) {
+        Image(ImageProvider(cover), contentDescription = "Cover of ${first.album}",
+            contentScale = ContentScale.Crop, modifier = GlanceModifier.fillMaxSize())
+        Image(ImageProvider(R.drawable.widget_scrim), contentDescription = null,
+            contentScale = ContentScale.FillBounds, modifier = GlanceModifier.fillMaxSize())
+        Column(GlanceModifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Bottom) {
+            Playing(first, d, onCover = true)
+        }
+    }
+}
+
+/** No cover (or a message to show): the theme's own colours, like the rest of the app. */
+@Composable
+private fun Plain(state: WidgetState, content: @Composable () -> Unit) {
+    Column(GlanceModifier.fillMaxSize().appWidgetBackground().background(GlanceTheme.colors.widgetBackground)
+        .cornerRadius(24.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        content()
+        if (state.data?.sessions.isNullOrEmpty()) Downloads(state.data, onCover = false)
+    }
+}
+
+private val White = ColorProvider(Color.White)
+private val WhiteSoft = ColorProvider(Color(0xCCFFFFFF))
+
+@Composable
+private fun Playing(first: app.crate.data.PlexSession, d: NowPlaying, onCover: Boolean) {
     val c = GlanceTheme.colors
-    Column(
-        GlanceModifier.fillMaxSize().appWidgetBackground().background(c.widgetBackground).cornerRadius(20.dp)
-            .padding(12.dp)
-    ) {
-        val d = state.data
-        val first = d?.sessions?.firstOrNull()
-        when {
-            d == null -> Message(state.error ?: "Can't reach Crate", "Tap to try again", refresh = true)
-            !d.enabled -> Message("Plex isn't set up on Crate's server", "Add the Plex token to Crate's settings")
-            first == null -> Message(d.error ?: "Nothing playing on Plex", "Tap to refresh", refresh = true)
-            else -> {
-                Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val cover = state.covers[first.id]
-                    Box(GlanceModifier.size(64.dp).cornerRadius(10.dp).background(c.secondaryContainer),
-                        contentAlignment = Alignment.Center) {
-                        if (cover != null) Image(ImageProvider(cover), contentDescription = "Cover of ${first.album}",
-                            contentScale = ContentScale.Crop, modifier = GlanceModifier.fillMaxSize())
-                    }
-                    Spacer(GlanceModifier.width(12.dp))
-                    Column(GlanceModifier.defaultWeight().clickable(actionStartActivity<MainActivity>())) {
-                        Text(first.title, maxLines = 1,
-                            style = TextStyle(color = c.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Medium))
-                        Text(first.artist, maxLines = 1, style = TextStyle(color = c.onSurface, fontSize = 13.sp))
-                        Text(listOf(first.album, "on ${first.player}").filter { it.isNotBlank() }.joinToString(" · "),
-                            maxLines = 1, style = TextStyle(color = c.onSurfaceVariant, fontSize = 12.sp))
-                    }
-                }
-                Spacer(GlanceModifier.height(8.dp))
-                Row(GlanceModifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Control(android.R.drawable.ic_media_previous, "Previous track", first.playerId, "previous")
-                    Spacer(GlanceModifier.width(24.dp))
-                    if (first.playing) Control(android.R.drawable.ic_media_pause, "Pause", first.playerId, "pause")
-                    else Control(android.R.drawable.ic_media_play, "Play", first.playerId, "play")
-                    Spacer(GlanceModifier.width(24.dp))
-                    Control(android.R.drawable.ic_media_next, "Next track", first.playerId, "next")
-                }
-            }
+    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(GlanceModifier.defaultWeight().clickable(actionStartActivity<MainActivity>())) {
+            Text(first.title, maxLines = 1, style = TextStyle(color = if (onCover) White else c.onSurface,
+                fontSize = 17.sp, fontWeight = FontWeight.Bold))
+            Text(first.artist, maxLines = 1, style = TextStyle(color = if (onCover) White else c.onSurface,
+                fontSize = 14.sp, fontWeight = FontWeight.Medium))
+            Text(listOf(first.album, "on ${first.player}").filter { it.isNotBlank() }.joinToString(" · "),
+                maxLines = 1, style = TextStyle(color = if (onCover) WhiteSoft else c.onSurfaceVariant, fontSize = 12.sp))
         }
-        d?.downloading?.take(2)?.forEach { j ->
-            val total = j.tracksTotal
-            Text("↓ ${j.artist} – ${j.album}" + (if (total != null) "  ${j.tracksDone}/$total" else ""), maxLines = 1,
-                style = TextStyle(color = c.onSurfaceVariant, fontSize = 12.sp),
-                modifier = GlanceModifier.padding(top = 4.dp).clickable(actionStartActivity<MainActivity>()))
-        }
+        Spacer(GlanceModifier.width(8.dp))
+        Control(R.drawable.widget_previous, "Previous track", first.playerId, "previous", onCover, small = true)
+        Spacer(GlanceModifier.width(6.dp))
+        if (first.playing) Control(R.drawable.widget_pause, "Pause", first.playerId, "pause", onCover)
+        else Control(R.drawable.widget_play, "Play", first.playerId, "play", onCover)
+        Spacer(GlanceModifier.width(6.dp))
+        Control(R.drawable.widget_next, "Next track", first.playerId, "next", onCover, small = true)
+    }
+    Downloads(d, onCover)
+}
+
+@Composable
+private fun Downloads(d: NowPlaying?, onCover: Boolean) {
+    d?.downloading?.take(2)?.forEach { j ->
+        val total = j.tracksTotal
+        Text("↓ ${j.artist} – ${j.album}" + (if (total != null) "  ${j.tracksDone}/$total" else ""), maxLines = 1,
+            style = TextStyle(color = if (onCover) WhiteSoft else GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
+            modifier = GlanceModifier.padding(top = 6.dp).clickable(actionStartActivity<MainActivity>()))
     }
 }
 
@@ -200,18 +226,26 @@ private fun Message(title: String, hint: String, refresh: Boolean = false) {
     val c = GlanceTheme.colors
     Column(GlanceModifier.fillMaxWidth().clickable(if (refresh) actionRunCallback<RefreshNow>()
                                                     else actionStartActivity<MainActivity>())) {
-        Text(title, maxLines = 2, style = TextStyle(color = c.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium))
+        Text(title, maxLines = 2, style = TextStyle(color = c.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Medium))
         Text(hint, maxLines = 1, style = TextStyle(color = c.onSurfaceVariant, fontSize = 12.sp))
     }
 }
 
+/** A round button: frosted glass over the cover, the theme's container colour otherwise. Play/pause is bigger. */
 @Composable
-private fun Control(icon: Int, label: String, player: String, command: String) {
-    Box(GlanceModifier.size(44.dp).cornerRadius(22.dp).background(GlanceTheme.colors.secondaryContainer)
+private fun Control(icon: Int, label: String, player: String, command: String, onCover: Boolean, small: Boolean = false) {
+    val size = if (small) 40.dp else 48.dp
+    val c = GlanceTheme.colors
+    Box(GlanceModifier.size(size).cornerRadius(size / 2)
+            .background(if (onCover) ColorProvider(Color(if (small) 0x33FFFFFF else 0xF2FFFFFF)) else c.secondaryContainer)
             .semantics { contentDescription = label }
             .clickable(actionRunCallback<PlayerCommand>(actionParametersOf(PlayerKey to player, CommandKey to command))),
         contentAlignment = Alignment.Center) {
-        Image(ImageProvider(icon), contentDescription = null, modifier = GlanceModifier.size(24.dp),
-            colorFilter = ColorFilter.tint(GlanceTheme.colors.onSecondaryContainer))
+        Image(ImageProvider(icon), contentDescription = null, modifier = GlanceModifier.size(if (small) 22.dp else 26.dp),
+            colorFilter = ColorFilter.tint(when {
+                !onCover -> c.onSecondaryContainer
+                small -> White
+                else -> ColorProvider(Color.Black)   // the big white play/pause button gets a dark icon
+            }))
     }
 }

@@ -374,13 +374,14 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         return {"enabled": True, "url": found["url"] if found else None}
 
     @app.get("/nowplaying", dependencies=[Depends(auth)])
-    async def now_playing(w: Worker = Depends(W)):
-        """For the phone's widget: what Plex is playing (covers inline), and what Crate is downloading."""
+    async def now_playing(art: int = 240, w: Worker = Depends(W)):
+        """For the phone's widget: what Plex is playing (covers inline, `art` pixels square, up to 800), and what
+        Crate is downloading."""
         p = getattr(w, "plex", None)
         sessions, error = [], None
         if p and p.enabled:
             try:
-                sessions = await p.now_playing()
+                sessions = await p.now_playing(art_size=max(64, min(art, 800)))
             except (httpx.HTTPError, ValueError):
                 error = "Can't reach Plex"
         downloading = [{"id": j["id"], "artist": j["artist"], "album": j["album"],

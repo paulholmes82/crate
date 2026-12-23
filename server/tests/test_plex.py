@@ -182,6 +182,11 @@ def test_the_widget_endpoints(tmp_path):
 
         w.plex = plex(PlayingPlex())
         on = c.get("/nowplaying", headers=h).json()
+        fake = PlayingPlex()
+        w.plex = plex(fake)
+        c.get("/nowplaying?art=5000", headers=h)  # the widget asks for a big cover; capped at 800
+        sizes = {c_.url.params["width"] for c_ in fake.calls if c_.url.path == "/photo/:/transcode"}
+        assert sizes == {"800"}
         assert on["enabled"] and [x["title"] for x in on["sessions"]] == ["Alliance", "No More Dying"]
         assert c.post("/nowplaying/desk/next", headers=h).json() == {"ok": True, "via": "plex"}
         assert c.post("/nowplaying/desk/explode", headers=h).status_code == 400
