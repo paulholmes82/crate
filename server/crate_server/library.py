@@ -236,11 +236,13 @@ class Library:
 
     # ------------------------------------------------------------ scanning
     async def run_forever(self) -> None:
-        """Scans at start-up (the first scan reads everything), then once every scan_hours.
-        A failed scan (say, the drive isn't mounted) is tried again ten minutes later."""
+        """Scans at start-up if one is due (the first scan reads everything), then once every scan_hours. An index
+        from an older version is read again straight away. A failed scan (say, the drive isn't mounted) is tried
+        again ten minutes later."""
         while True:
             last = self._kv("library_last_scan")
-            if self.clock() >= (float(last) if last else 0) + self.scan_hours * 3600:
+            due = self.clock() >= (float(last) if last else 0) + self.scan_hours * 3600
+            if due or self._kv("library_index_version") != INDEX_VERSION:
                 await self._scan_logged()
             await asyncio.sleep(600)
 

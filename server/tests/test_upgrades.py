@@ -54,6 +54,21 @@ def test_an_index_from_before_09_is_read_again_once(tmp_path):
     assert asyncio.run(lib.scan())["read"] == 3  # the new columns get filled in
 
 
+def test_an_old_index_is_read_again_at_start_up_even_if_a_scan_isnt_due(tmp_path):
+    db, lib, music = scanned(tmp_path)
+    lib._set_kv("library_index_version", "1")  # a recent scan, by an older version
+
+    async def first_round():
+        task = asyncio.create_task(lib.run_forever())
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if lib._kv("library_index_version") == INDEX_VERSION:
+                break
+        task.cancel()
+    asyncio.run(first_round())
+    assert lib._kv("library_index_version") == INDEX_VERSION
+
+
 class FakeMB:
     def __init__(self, counts):
         self.counts, self.asked = counts, []
