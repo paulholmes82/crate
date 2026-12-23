@@ -2,8 +2,8 @@
 
 - Because you play X: for the artists you play most, ListenBrainz's similar artists that aren't in your library,
   with their latest studio album each.
-- Rated highly, few albums: artists whose albums you rate 4 stars or more in Plex but own few of, with the studio
-  albums you're missing.
+- Rated highly, few albums: artists whose tracks (or albums) you've rated 4 or 5 stars in Plex but own few albums
+  of, with the studio albums you're missing.
 
 They go into Picks as a "For you" issue, with a notification. Nothing is requested without you tapping Get, and
 anything already suggested, requested or in the library is left out (a pick you hid is never suggested again).
@@ -32,6 +32,7 @@ UA = "crate-server/0.10 ( https://github.com/paulholmes82/crate )"
 TOP_PLAYED = 10        # artists you play most, to find similar artists for
 SIMILAR_EACH = 2       # new artists suggested per artist you play
 FAVOURITE_RATING = 8   # Plex ratings are 0-10: 8 is four stars
+FAVOURITE_MIN_TRACKS = 2  # tracks rated 4-5 stars before an artist counts as a favourite
 FAVOURITE_MAX_OWNED = 3
 FAVOURITE_GAPS_EACH = 2
 MOST = 15              # picks in one issue
@@ -120,7 +121,12 @@ class Suggester:
 
         found: list[dict] = []
         found += await self._because_you_play(plays, names, owned, fresh)
-        found += await self._favourites(ratings, plays, names, owned, fresh)
+        try:
+            loved = await self.plex.loved_tracks(FAVOURITE_RATING)
+        except Exception as e:
+            log.warning("couldn't read track ratings from Plex: %s", e)
+            loved = {}
+        found += await self._favourites(ratings, loved, plays, names, owned, fresh)
         found = found[:MOST]
         now = self.clock()
         self.c.execute("INSERT OR REPLACE INTO settings_kv(k, v) VALUES('suggest_last_run', ?)", (str(now),))
@@ -177,10 +183,18 @@ class Suggester:
                 return a
         return None
 
-    async def _favourites(self, ratings, plays, names, owned, fresh) -> list[dict]:
+    async def _favourites(self, ratings, loved, plays, names, owned, fresh) -> list[dict]:
         out = []
-        favs = [k for k, r in ratings.items() if sum(r) / len(r) >= FAVOURITE_RATING and owned.get(k, 0) <= FAVOURITE_MAX_OWNED]
-        favs.sort(key=lambda k: (-sum(ratings[k]) / len(ratings[k]), -plays.get(k, 0)))
+        why: dict[str, str] = {}
+        for k, r in ratings.items():  # albums rated 4-5 stars on average
+            if sum(r) / len(r) >= FAVOURITE_RATING:
+                why[k] = f"You rate {names[k]} {stars(sum(r) / len(r))} in Plex"
+        for k, v in loved.items():    # or several tracks rated 4-5 stars
+            if v["tracks"] >= FAVOURITE_MIN_TRACKS and k not in why:
+                names.setdefault(k, v["name"])
+                why[k] = f"You've given {v['tracks']} of {v['name']}'s tracks 4 or 5 stars in Plex"
+        favs = [k for k in why if owned.get(k, 0) <= FAVOURITE_MAX_OWNED]
+        favs.sort(key=lambda k: (-(loved.get(k) or {}).get("tracks", 0), -plays.get(k, 0)))
         for k in favs[:8]:
             mbid = self._mbid(k)
             if not mbid:
@@ -191,16 +205,15 @@ class Suggester:
                 log.warning("couldn't look up artist %s: %s", names[k], e)
                 continue
             studio = [a for a in page.get("albums", []) if a.get("studio") and a.get("type") == "Album"]
-            avg = sum(ratings[k]) / len(ratings[k])
             n = 0
             for a in studio:
                 if not fresh(a["id"], a["artist"], a["title"]):
                     continue
                 out.append({"artist": a["artist"], "album": a["title"], "mbid": a["id"], "type": a["type"],
                             "release_date": a["date"], "outlet": "Rated highly, few albums",
-                            "score": stars(avg),
-                            "blurb": f"You rate {names[k]} {stars(avg)} in Plex and have {owned.get(k, 0)} of "
-                                     f"their {len(studio)} studio albums."})
+                            "score": f"{loved[k]['tracks']} loved tracks" if k in loved else
+                                     stars(sum(ratings[k]) / len(ratings[k])),
+                            "blurb": f"{why[k]}, and have {owned.get(k, 0)} of their {len(studio)} studio albums."})
                 n += 1
                 if n >= FAVOURITE_GAPS_EACH:
                     break

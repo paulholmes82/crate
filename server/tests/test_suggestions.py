@@ -25,11 +25,14 @@ def stat(artist, title, plays=0, rating=None, key="1"):
 class FakePlex:
     enabled = True
 
-    def __init__(self, stats):
-        self.stats, self.tagged = stats, []
+    def __init__(self, stats, loved=None):
+        self.stats, self.tagged, self.loved = stats, [], loved or {}
 
     async def album_stats(self):
         return self.stats
+
+    async def loved_tracks(self, min_rating=8):
+        return self.loved
 
     async def add_tags(self, rating_key, collection=None, label=None):
         self.tagged.append((rating_key, collection, label))
@@ -118,7 +121,7 @@ def test_for_you_suggests_similar_artists_and_gaps_from_favourites():
         ("Shane Butler", "Second"),             # rated 5 stars, owns 1: the gaps, not the one already asked for
         ("Shane Butler", "First")]
     assert found[0]["outlet"] == "Because you play Hammock" and found[0]["score"] == "300 plays"
-    assert found[2]["blurb"] == "You rate Shane Butler ★★★★★ in Plex and have 1 of their 4 studio albums."
+    assert found[2]["blurb"] == "You rate Shane Butler ★★★★★ in Plex, and have 1 of their 4 studio albums."
     rows = picks.issue(picks.issues()[0]["week"], FOR_YOU)
     assert rows[0]["outlet"] == "Because you play Hammock"
     assert n.sent[0][0] == "For you: 4 albums to try" and n.sent[0][3] == "new_picks"
@@ -265,3 +268,14 @@ def test_requests_remember_where_they_came_from():
         b = c.post("/requests", headers=h, json={"artist": "C", "album": "D", "origin": "picks"}).json()
         x = c.post("/requests", headers=h, json={"artist": "E", "album": "F", "origin": "nonsense"}).json()
         assert [w.db.job(j["id"])["origin"] for j in (a, b, x)] == ["request", "picks", "request"]
+
+
+def test_favourites_from_tracks_you_rate_highly():
+    s, picks, n = for_you_setup({})
+    s.plex.stats["shane butler|old one"]["rating"] = None  # no album ratings: four 5-star tracks instead
+    s.plex.loved = {"shanebutler": {"name": "Shane Butler", "tracks": 4}, "hammock": {"name": "Hammock", "tracks": 1}}
+    found = asyncio.run(s.run())
+    assert [(p["artist"], p["album"]) for p in found] == [("Shane Butler", "Second"), ("Shane Butler", "First")]
+    assert found[0]["score"] == "4 loved tracks"
+    assert found[0]["blurb"] == ("You've given 4 of Shane Butler's tracks 4 or 5 stars in Plex, and have 1 of their "
+                                 "4 studio albums.")

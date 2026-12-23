@@ -82,6 +82,23 @@ class Plex:
                       "added_at": m.get("addedAt")}
         return out
 
+    async def loved_tracks(self, min_rating: float = 8) -> dict[str, dict]:
+        """Tracks you've rated 4 or 5 stars, counted per artist (normalised name): {"name", "tracks"}. Plex users
+        often rate tracks rather than albums."""
+        sid = await self.section()
+        if not sid:
+            return {}
+        r = await self._get(f"/library/sections/{sid}/all", type=10, **{"userRating>": 0})
+        out: dict[str, dict] = {}
+        for m in r.get("Metadata", []):
+            if float(m.get("userRating") or 0) < min_rating:
+                continue
+            name = m.get("originalTitle") or m.get("grandparentTitle")
+            k = norm(name)
+            if k:
+                out.setdefault(k, {"name": name, "tracks": 0})["tracks"] += 1
+        return out
+
     async def album_plays(self) -> dict[str, int]:
         """How many times each album has been played in Plex, by library key (artist|album)."""
         return {k: v["plays"] for k, v in (await self.album_stats()).items() if v["plays"]}
