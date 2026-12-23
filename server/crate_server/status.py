@@ -48,8 +48,9 @@ def _own_rss_mb() -> float | None:
 
 
 class Status:
-    def __init__(self, settings, slskd=None, plex=None, clock=time.time):
+    def __init__(self, settings, slskd=None, plex=None, clock=time.time, lidarr=None):
         self.s, self.slskd, self.plex, self.clock = settings, slskd, plex, clock
+        self.lidarr = lidarr
         self.path = Path(getattr(settings, "host_stats_path", "") or "/data/host-stats.json")
         self._held_logged = False
 
@@ -147,6 +148,15 @@ class Status:
             return _check("Plex", "bad", f"Not reachable ({type(e).__name__})")
         return _check("Plex", "ok", "Reachable")
 
+    def _lidarr_check(self) -> dict:
+        l = self.lidarr
+        if l.error:
+            return _check("Lidarr", "warn", f"Can't read its albums ({l.error})")
+        if l.read_at is None:
+            return _check("Lidarr", "unknown", "Not read yet")
+        wanted = sum(1 for v in l.albums.values() if v == "wanted")
+        return _check("Lidarr", "ok", f"{len(l.albums):,} albums known, {wanted:,} it's looking for")
+
     def _crate_check(self, h: dict | None) -> dict:
         own = ((h or {}).get("containers") or {})
         crate, slskd = own.get("crate"), own.get("slskd")
@@ -171,6 +181,8 @@ class Status:
             self._drive("Downloads folder", self.s.slskd_download_dir, h, must_have_files=False),
             self._plex())
         checks = [soulseek, music, downloads, plex, self._mac_check(h), self._crate_check(h)]
+        if self.lidarr and self.lidarr.enabled:
+            checks.insert(4, self._lidarr_check())
         levels = {c["level"] for c in checks}
         overall = "bad" if "bad" in levels else "warn" if "warn" in levels else "ok"
         mac = None

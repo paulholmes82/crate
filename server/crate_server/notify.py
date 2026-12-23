@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 
 # What the app does with each kind is in the app (one notification channel per kind).
 KINDS = {"imported", "needs_attention", "not_released", "retrying", "failed", "downloading", "test",
-         "nowplaying", "plex_check"}
+         "nowplaying", "plex_check", "unplayed", "new_picks"}
 PUSH_ONLY = {"downloading", "test", "nowplaying"}  # too chatty for the ntfy topic
 # "nowplaying" is silent: it tells the home-screen widget to redraw. Only phones whose app said it understands it
 # (features=["nowplaying"] when registering) get it; an older app would show it as a blank notification.

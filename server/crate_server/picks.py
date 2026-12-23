@@ -121,9 +121,11 @@ class Picks:
         for i, p in enumerate(picks):
             n += self.c.execute(
                 "INSERT INTO picks(week, title, position, artist, album, rg_mbid, mbid_tried, blurb, release_date, "
-                "type, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(week, title, artist, album) DO NOTHING",
+                "type, outlet, score, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(week, title, artist, album) DO NOTHING",
                 (week, title, start + i, p["artist"], p["album"], p.get("mbid") or None, int(bool(p.get("mbid"))),
-                 p.get("blurb"), p.get("release_date"), p.get("type"), self.clock())).rowcount
+                 p.get("blurb"), p.get("release_date"), p.get("type"), p.get("outlet"), p.get("score"),
+                 self.clock())).rowcount
         return n
 
     def issues(self) -> list[dict]:

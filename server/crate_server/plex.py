@@ -63,17 +63,52 @@ class Plex:
             return self.crate_dir + p[len(self.plex_dir):]
         return p
 
-    async def album_plays(self) -> dict[str, int]:
-        """How many times each album has been played in Plex, by library key (artist|album)."""
+    async def album_stats(self) -> dict[str, dict]:
+        """Every album in the music library, by library key (artist|album): {"plays", "rating" (0-10, or None),
+        "artist", "title", "key" (Plex's ratingKey), "added_at"}. One request (a few MB for 1,600 albums)."""
         sid = await self.section()
         if not sid:
             return {}
-        out: dict[str, int] = {}
+        out: dict[str, dict] = {}
         for m in (await self._get(f"/library/sections/{sid}/all", type=9)).get("Metadata", []):
             k = key(m.get("parentTitle"), m.get("title"))
-            if k and m.get("viewCount"):
-                out[k] = out.get(k, 0) + int(m["viewCount"])
+            if not k:
+                continue
+            had = out.get(k)
+            plays = int(m.get("viewCount") or 0) + (had["plays"] if had else 0)
+            rating = m.get("userRating")
+            out[k] = {"plays": plays, "rating": float(rating) if rating is not None else (had or {}).get("rating"),
+                      "artist": m.get("parentTitle"), "title": m.get("title"), "key": str(m.get("ratingKey")),
+                      "added_at": m.get("addedAt")}
         return out
+
+    async def album_plays(self) -> dict[str, int]:
+        """How many times each album has been played in Plex, by library key (artist|album)."""
+        return {k: v["plays"] for k, v in (await self.album_stats()).items() if v["plays"]}
+
+    async def add_tags(self, rating_key: str, collection: str | None = None, label: str | None = None) -> bool:
+        """Adds a collection and/or a label to an album in Plex, keeping the ones it has. Returns whether anything
+        changed (False if it already had them)."""
+        sid = await self.section()
+        if not sid:
+            return False
+        meta = ((await self._get(f"/library/metadata/{rating_key}")).get("Metadata") or [{}])[0]
+        params: dict[str, str] = {"type": "9", "id": str(rating_key)}
+        changed = False
+        for field, want, plex_name in (("collection", collection, "Collection"), ("label", label, "Label")):
+            if not want:
+                continue
+            have = [t.get("tag") for t in meta.get(plex_name) or [] if t.get("tag")]
+            if want in have:
+                continue
+            for i, tag in enumerate(have + [want]):
+                params[f"{field}[{i}].tag.tag"] = tag
+            changed = True
+        if changed:
+            r = await self.client.put(f"{self.url}/library/sections/{sid}/all", params=params,
+                                      headers={"X-Plex-Token": self.token, "Accept": "application/json"})
+            r.raise_for_status()
+        return changed
 
     async def machine(self) -> str:
         if not self._machine:

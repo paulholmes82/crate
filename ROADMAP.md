@@ -19,8 +19,8 @@ Releases page → Settings → Check for update).
 | **0.8.5** | Plex: instant widget updates, and checking imports in Plex | Turning on the webhook (Settings → Plex) | **Done** (app 0.8.5) |
 | **0.9** | Artist pages, library upgrades, and Share to Crate | Nothing (one full library rescan, automatic) | **Done** (app 0.9.0, server live 23 Dec) |
 | **0.9.1** | Status card in Settings, and waiting while the Mac is short of memory | Installing a small launchd job on the Mac (host/README.md) | **Built** (app 0.9.1) |
-| **0.10** | Smarter suggestions and buying | A ListenBrainz username (optional) | |
-| **0.11** | Extras on import and artist pages | OK to call Lidarr's and the tour-alerts' APIs | |
+| **0.10** | Smarter suggestions and buying | Nothing (uses Plex's play counts and ratings) | **Built** (app 0.10.0) |
+| **0.11** | Extras on import and artist pages | Two lines in docker-compose.yml passing the Lidarr and Ticketmaster keys | **Built** (app 0.11.0) |
 
 ## 0.2: Look and feel (done)
 
@@ -252,7 +252,34 @@ more than 5 minutes old are ignored, so a stopped job never holds anything up.
 - **Search fallback:** when MusicBrainz is busy or doesn't know an album, search Deezer and Apple Music instead of
   showing an error.
 
+Built 23 Dec 2026. How it turned out:
+
+- **By what you play:** the weekly new-release check puts the artists you play most in Plex first ("120 plays").
+  A new weekly Picks issue, **For you**, has "Because you play X": for your ten most-played artists, ListenBrainz's
+  similar artists that aren't in your library (their latest studio album each; no ListenBrainz account needed), and
+  "Rated highly, few albums": artists whose albums you rate 4 stars or more in Plex but own 3 or fewer of, with
+  the studio albums you're missing.
+- **From Crate shelf:** each album Crate files goes into a Plex collection, "From Crate", with a label saying where
+  it came from (Crate: Requested / Picks / New release / For you / Upgrade). Albums filed before 0.10 are added
+  once, matched by name, as plain "Crate". Turn off with `CRATE_PLEX_SHELF=false`.
+- **Never played:** Settings → Library → the third tab, and a quiet notification once a month.
+- **Buy on Bandcamp:** on album pages, and a bag icon on picks (Bandcamp's search for the album).
+- **Search fallback:** when MusicBrainz is busy or finds nothing, Deezer and Apple Music results, marked
+  "from Deezer" / "from Apple Music". Getting one works as for any album MusicBrainz doesn't have.
+
 ## 0.11: Extras on import and artist pages
+
+Built 23 Dec 2026. How it turned out:
+
+- **Lyrics on import:** Crate does the same LRCLIB lookup as the Mac's nightly fetch-lyrics.py straight after filing
+  (exact match, then the closest duration within 10 s), so lyrics are there at once; the nightly run skips files
+  that already have a `.lrc`. Turn off with `CRATE_LYRICS=false`.
+- **Lidarr:** albums Lidarr is looking for say so in search, album pages, artist pages and picks, and a request
+  for one notes it. Lidarr shows on the status card. Needs `CRATE_LIDARR_API_KEY`.
+- **Tour dates on artist pages:** from Ticketmaster, near Silverstone, London and Birmingham (as tour alerts), real
+  acts only. Needs `CRATE_TICKETMASTER_API_KEY`.
+
+The plan:
 
 - **Lyrics on import:** hand each filed album to the fetch-lyrics service, and save synced lyrics as `.lrc` files
   next to the tracks, which Plexamp shows as scrolling lyrics.

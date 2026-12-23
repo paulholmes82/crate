@@ -56,6 +56,10 @@ class DB:
             # (e.g. "flac"; NULL: the usual CRATE_FORMATS)
             "upgrade_of": "TEXT",
             "formats": "TEXT",
+            # 0.10: where the request came from (request, picks, new release, for you, upgrade; NULL = before 0.10),
+            # and whether the album is on Plex's From Crate shelf (1 yes, 0 not found in Plex, NULL not tried)
+            "origin": "TEXT",
+            "shelved": "INTEGER",
         })
         self.clock = clock
 

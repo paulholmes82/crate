@@ -26,11 +26,14 @@ from .config import Settings
 from .library import Library, key as name_key
 from .picks import WEEK, Picks
 from .plex import Plex
-from .plexcheck import PlexChecks
+from .plexcheck import ORIGIN_LABELS, PlexChecks
 from .share import Share
+from .extras import Lidarr, Tours
+from .lyrics import Lyrics
 from .status import Status
 from .upgrades import Upgrades
-from .watch import Watcher
+from .suggest import TITLE as FOR_YOU_TITLE, Suggester
+from .watch import TITLE as WATCH_TITLE, Watcher
 from .musicbrainz import MusicBrainz
 from .notify import Devices, Notifier
 from .slskd import Slskd
@@ -70,6 +73,8 @@ class NewRequest(BaseModel):
     artist: str = ""
     album: str = ""
     release_group_mbid: str | None = None
+    # Where it came from, for the Plex label on the From Crate shelf: request (default), picks, new release, for you
+    origin: str | None = None
 
 
 class ManyRequests(BaseModel):
@@ -105,8 +110,9 @@ def job_summary(db: D.DB, row) -> dict:
     return j
 
 
-def annotate(results: list[dict], library: Library | None, jobs: list) -> list[dict]:
-    """Marks search results already in the library, or already requested (the newest request wins)."""
+def annotate(results: list[dict], library: Library | None, jobs: list, lidarr=None) -> list[dict]:
+    """Marks search results already in the library, or already requested (the newest request wins), and (0.11)
+    whether Lidarr has it or is after it ("has", "wanted" or None)."""
     by_mbid, by_name = {}, {}
     for j in sorted(jobs, key=lambda j: j["created_at"]):
         if j["status"] == D.CANCELLED:
@@ -121,6 +127,7 @@ def annotate(results: list[dict], library: Library | None, jobs: list) -> list[d
         j = by_mbid.get(r.get("id")) or by_name.get(name_key(r.get("artist"), r.get("title")) or "")
         r["request_id"] = j["id"] if j else None
         r["request_status"] = j["status"] if j else None
+        r["lidarr"] = lidarr.state(r.get("id")) if lidarr and lidarr.enabled else None
     return results
 
 
@@ -152,11 +159,18 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         if getattr(worker, "plex", None) is None:
             worker.plex = Plex(s.plex_url, s.plex_token, s.import_dir, s.plex_music_dir, s.plexamp_link)
         if getattr(worker, "plex_checks", None) is None:
-            worker.plex_checks = PlexChecks(worker.db, worker.plex, worker.notifier, link=worker._link)
+            worker.plex_checks = PlexChecks(worker.db, worker.plex, worker.notifier, link=worker._link,
+                                            shelf=s.plex_shelf)
+        if getattr(worker, "lidarr", None) is None and s.lidarr_api_key:
+            worker.lidarr = Lidarr(s.lidarr_url, s.lidarr_api_key)
+        if getattr(worker, "tours", None) is None and s.ticketmaster_api_key:
+            worker.tours = Tours(worker.db, s.ticketmaster_api_key, s.tour_places)
+        if getattr(worker, "lyrics", None) is None and s.lyrics:
+            worker.lyrics = Lyrics()
         if getattr(worker, "status", None) is None:
-            worker.status = Status(s, worker.slskd, worker.plex)
+            worker.status = Status(s, worker.slskd, worker.plex, lidarr=worker.lidarr)
         if getattr(worker, "upgrades", None) is None:
-            worker.upgrades = Upgrades(worker.db, worker.mb, worker.library, worker.plex)
+            worker.upgrades = Upgrades(worker.db, worker.mb, worker.library, worker.plex, notifier=worker.notifier)
         if getattr(worker, "share", None) is None:
             worker.share = Share(itunes_country=s.itunes_country)
         if getattr(worker, "artists", None) is None:
@@ -165,7 +179,10 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             worker.albums = Albums(worker.db, worker.mb, worker.catalogs)
         if getattr(worker, "watcher", None) is None:
             worker.watcher = Watcher(worker.db, worker.mb, worker.library, worker.picks, worker.db, worker.notifier,
-                                     every_days=s.watch_every_days, types=s.watch_types)
+                                     every_days=s.watch_every_days, types=s.watch_types, plex=worker.plex)
+        if getattr(worker, "suggester", None) is None:
+            worker.suggester = Suggester(worker.db, worker.mb, worker.library, worker.picks, worker.db,
+                                         worker.notifier, worker.plex, worker.artists)
         app.state.worker = worker
         tasks = [asyncio.create_task(worker.run_forever()), asyncio.create_task(worker.library.run_forever())] \
             if start_worker else []
@@ -175,6 +192,18 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             tasks.append(asyncio.create_task(worker.watcher.run_forever()))
         if start_worker and worker.mb is not None:
             tasks.append(asyncio.create_task(worker.upgrades.run_forever()))
+        if start_worker and worker.lidarr:
+            tasks.append(asyncio.create_task(worker.lidarr.run_forever()))
+        if start_worker and s.watch_enabled and worker.mb is not None:
+            tasks.append(asyncio.create_task(worker.suggester.run_forever()))
+        if start_worker and worker.plex_checks:
+            async def shelf_later():
+                await asyncio.sleep(600)
+                try:
+                    await worker.plex_checks.backfill_shelf()
+                except Exception:
+                    log.exception("putting earlier albums on Plex's From Crate shelf failed")
+            tasks.append(asyncio.create_task(shelf_later()))
         yield
         for t in tasks:
             t.cancel()
@@ -219,7 +248,15 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         if existing:
             return job_summary(w.db, existing), False
         jid = w.db.create_job(req.artist or "?", req.album or "?", req.release_group_mbid)
+        origin = req.origin if req.origin in ORIGIN_LABELS and req.origin != "upgrade" else "request"
+        w.db.update_job(jid, origin=origin)
+        if w.lidarr and w.lidarr.state(req.release_group_mbid) == "wanted":
+            w.db.log(jid, "note: Lidarr is also looking for this album; whichever finds it first, the other will "
+                          "see it in the library")
         return job_summary(w.db, w.db.job(jid)), True
+
+    def pick_origin(title: str | None) -> str:
+        return {WATCH_TITLE: "new release", FOR_YOU_TITLE: "for you"}.get(title or "", "picks")
 
     @app.get("/health")
     def health():
@@ -243,9 +280,17 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         try:
             results = await w.mb.search(q, field=field, types=[t for t in type.split(",") if t],
                                         year_from=year_from, year_to=year_to, studio_only=studio_only)
+            mb_answered = True
         except httpx.HTTPError:
-            raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
-        return annotate(results, w.library, w.db.jobs(limit=100000))
+            results, mb_answered = [], False
+        if not results:
+            # MusicBrainz is busy, or doesn't know it (yet): try Deezer and Apple Music (each result has "source")
+            wanted = {t.strip().lower() for t in type.split(",") if t.strip()}
+            results = [a for a in await w.catalogs.search(q)
+                       if not wanted or (a["type"] or "album").lower() in wanted]
+            if not results and not mb_answered:
+                raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
+        return annotate(results, w.library, w.db.jobs(limit=100000), w.lidarr)
 
     async def album_page(w: Worker, id_: str) -> dict:
         try:
@@ -259,8 +304,8 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         except httpx.HTTPError:
             raise HTTPException(503, "Couldn't reach the catalogue. Try again in a minute.")
         mark = annotate([{"id": d["id"], "artist": d["artist"], "title": d["title"]}], w.library,
-                        w.db.jobs(limit=100000))[0]
-        return d | {k: mark[k] for k in ("in_library", "request_id", "request_status")}
+                        w.db.jobs(limit=100000), w.lidarr)[0]
+        return d | {k: mark[k] for k in ("in_library", "request_id", "request_status", "lidarr")}
 
     @app.get("/artists", dependencies=[Depends(auth)])
     async def artist_page(name: str = "", id: str = "", w: Worker = Depends(W)):
@@ -281,7 +326,7 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
         except httpx.HTTPError:
             raise HTTPException(503, "MusicBrainz is busy or down. Try again in a minute.")
-        albums = annotate([dict(a) for a in page["albums"]], w.library, w.db.jobs(limit=100000))
+        albums = annotate([dict(a) for a in page["albums"]], w.library, w.db.jobs(limit=100000), w.lidarr)
         return {**page, "albums": albums,
                 "in_library": sum(1 for a in albums if a["in_library"]),
                 "gaps": sum(1 for a in albums if a["studio"] and a.get("type", "").startswith("Album")
@@ -303,6 +348,16 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             except httpx.HTTPError:
                 pass  # the album page looks it up again by name
         return out
+
+    @app.get("/artists/tours", dependencies=[Depends(auth)])
+    async def artist_tours(name: str, w: Worker = Depends(W)):
+        """Upcoming shows near you (Ticketmaster), soonest first: {"enabled", "shows": [...]}."""
+        if not w.tours:
+            return {"enabled": False, "shows": []}
+        try:
+            return {"enabled": True, "shows": await w.tours.for_artist(name.strip())}
+        except httpx.HTTPError:
+            raise HTTPException(503, "Couldn't reach Ticketmaster. Try again later.")
 
     @app.post("/artists/choose", dependencies=[Depends(auth)])
     def artist_choose(c: ArtistChoice, w: Worker = Depends(W)):
@@ -402,7 +457,7 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
 
     def pick_out(w: Worker, rows: list[dict]) -> list[dict]:
         marks = annotate([{"id": p["rg_mbid"], "artist": p["artist"], "title": p["album"]} for p in rows],
-                         w.library, w.db.jobs(limit=100000))
+                         w.library, w.db.jobs(limit=100000), w.lidarr)
         return [{
             "id": p["id"], "artist": p["artist"], "album": p["album"], "mbid": p["rg_mbid"],
             "blurb": p["blurb"], "score": p["score"], "outlet": p["outlet"], "review_url": p["review_url"],
@@ -411,6 +466,7 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
                          if p["rg_mbid"] else p["alt_cover"],
             "album_id": p["rg_mbid"] or p["alt_id"],
             "in_library": m["in_library"], "request_id": m["request_id"], "request_status": m["request_status"],
+            "lidarr": m["lidarr"],
         } for p, m in zip(rows, marks)]
 
     def find_issue(w: Worker, week: str | None, title: str | None) -> tuple[list[dict], str | None, str | None]:
@@ -442,7 +498,7 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
             if p["in_library"] or p["request_id"]:
                 continue
             job, created = create(w, NewRequest(artist=p["artist"], album=p["album"],
-                                                release_group_mbid=p["mbid"]))
+                                                release_group_mbid=p["mbid"], origin=pick_origin(title)))
             if created:
                 made.append(job["id"])
         return {"requested": len(made), "ids": made}
@@ -594,6 +650,11 @@ def create_app(settings: Settings | None = None, worker: Worker | None = None, s
         """Albums only in a lossy format, and albums missing tracks (from MusicBrainz, checked in the background),
         most played in Plex first."""
         return await w.upgrades.list()
+
+    @app.get("/library/unplayed", dependencies=[Depends(auth)])
+    async def library_unplayed(w: Worker = Depends(W)):
+        """Albums Crate filed over a month ago that you've never played in Plex, oldest first."""
+        return await w.upgrades.unplayed()
 
     @app.post("/library/upgrade", dependencies=[Depends(auth)], status_code=201)
     def library_upgrade(req: UpgradeRequest, w: Worker = Depends(W)):

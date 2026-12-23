@@ -81,6 +81,12 @@ class FakeMB:
 class FakePlex:
     enabled = True
 
+    async def album_stats(self):
+        return {"hammock|universalis": {"plays": 40, "rating": None, "artist": "Hammock", "title": "Universalis",
+                                        "key": "1", "added_at": 0},
+                "interpol|antics": {"plays": 3, "rating": None, "artist": "Interpol", "title": "Antics", "key": "2",
+                                    "added_at": 0}}
+
     async def album_plays(self):
         return {"hammock|universalis": 40, "interpol|antics": 3}
 

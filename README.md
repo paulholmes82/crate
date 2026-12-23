@@ -54,6 +54,16 @@ searches in step 7.
   EPs, newest first, with what you have marked and **Get the N you don't have**.
 - **Share to Crate:** share a Spotify, Apple Music, Bandcamp, Deezer, Tidal or YouTube link to Crate and it opens
   that album's page.
+- **For you** (in Picks, weekly): "Because you play X" (similar artists from ListenBrainz) and "Rated highly,
+  few albums" (from your Plex ratings). New releases from your artists come most-played first.
+- **Your library** (Settings → Library): albums only as MP3, missing tracks, and **never played** (fetched over a
+  month ago, not played since; a quiet monthly notification too).
+- **Buy on Bandcamp** on album pages and picks. **Search** falls back to Deezer and Apple Music when MusicBrainz is
+  busy or doesn't know an album.
+- **Plex:** each album Crate files goes into a "From Crate" collection, labelled with where it came from, and gets
+  synced lyrics (`.lrc`, from LRCLIB) for Plexamp.
+- **Artist pages** show upcoming shows near you (needs `CRATE_TICKETMASTER_API_KEY`), and albums Lidarr is already
+  looking for are marked everywhere (needs `CRATE_LIDARR_API_KEY`).
 - **Upgrades** (Settings → Library): albums you only have as MP3, and albums missing tracks, most played first,
   each with **Get FLAC** / **Get the rest**. The old copy is moved to `.crate-replaced` in the library, not deleted.
 - **Find:** search MusicBrainz, then tap **Get**. The filter chips narrow it: Albums / EPs / Singles, Studio only,
@@ -231,6 +241,8 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | POST | `/library/scan` | Rescan now (in the background; only changed folders are re-read) |
 | GET | `/status` | Soulseek, the drives, Plex, the Mac's memory (see `host/README.md`) and Crate's own: ok / warn / bad |
 | GET | `/library/upgrades` | Albums only as MP3/AAC, and albums missing tracks, most played in Plex first |
+| GET | `/library/unplayed` | Albums Crate filed over a month ago that you've never played in Plex |
+| GET | `/artists/tours?name=` | Upcoming shows near you (Ticketmaster), soonest first |
 | POST | `/library/upgrade` | `{path, want: flac\|complete}`: an upgrade request; the old copy goes to `.crate-replaced` |
 | GET | `/artists?name=` | An artist's albums and EPs, marked In library / requested (or `{choose}` if ambiguous) |
 | POST | `/artists/choose` | Which artist a name means, remembered |

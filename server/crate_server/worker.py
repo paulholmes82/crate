@@ -65,6 +65,9 @@ class Worker:
         self._told_offline: set[int] = set()  # requests already told they're waiting for the connection
         self._told_held: set[int] = set()     # ... and told they're waiting for the Mac to have memory to spare
         self.status = None                    # status.Status, set by the app: holds off new downloads when needed
+        self.lyrics = None                    # lyrics.Lyrics, set by the app: .lrc files for each filed album
+        self.lidarr = None                    # extras.Lidarr: what Lidarr has or is after (0.11)
+        self.tours = None                     # extras.Tours: tour dates for artist pages (0.11)
         self._requeued: set[int] = set()      # downloads asked for again after this outage (once each)
 
     # ------------------------------------------------------------------ loop
@@ -582,11 +585,25 @@ class Worker:
                 self.plex_checks.schedule(job_id, artist, album, len(release.tracks))
         self.db.update_job(job_id, status=D.IMPORTED, reason=None)
         self.db.log(job_id, f"complete: {len(release.tracks)} tracks filed in {dest}")
+        if self.lyrics:
+            tracks = [(target, t.title, t.length_ms) for _, _, target, t in plan]
+            asyncio.get_running_loop().create_task(self._fetch_lyrics(job_id, artist, album, tracks))
         await self.notifier.send(f"Got it: {artist} – {album}",
                                  f"{len(release.tracks)} tracks checked, tagged and in your library."
                                  + (" The old copy is in .crate-replaced." if moved else ""),
                                  tags=["white_check_mark"], click=self._link(job_id), priority=2,
                                  kind="imported", job=self.db.job(job_id))
+
+    async def _fetch_lyrics(self, job_id: int, artist: str, album: str, tracks) -> None:
+        """In the background after filing: synced lyrics from LRCLIB, saved as .lrc files for Plexamp."""
+        try:
+            saved, tried = await self.lyrics.for_album(artist, album, tracks)
+        except Exception as e:
+            log.warning("lyrics for job %s failed: %s", job_id, e)
+            return
+        if tried:
+            self.db.log(job_id, f"synced lyrics for {saved} of {tried} tracks (from LRCLIB)" if saved
+                        else "no synced lyrics on LRCLIB for this album")
 
     def _missing(self, plan) -> list[int]:
         """Downloads whose file is gone (and wasn't already filed). Raises if the downloads folder itself is
