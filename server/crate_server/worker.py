@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import calendar
+import glob
 import json
 import logging
 import os
@@ -68,6 +69,8 @@ class Worker:
         self.lyrics = None                    # lyrics.Lyrics, set by the app: .lrc files for each filed album
         self.lidarr = None                    # extras.Lidarr: what Lidarr has or is after (0.11)
         self.tours = None                     # extras.Tours: tour dates for artist pages (0.11)
+        # The rest of the API's parts, also set by services.attach_services
+        self.upgrades = self.share = self.artists = self.albums = self.watcher = self.suggester = None
         self._requeued: set[int] = set()      # downloads asked for again after this outage (once each)
 
     # ------------------------------------------------------------------ loop
@@ -152,10 +155,15 @@ class Worker:
             self.db.log(job_id, f"error: {e}")
             n = self._backoff.get(job_id, (0, 0))[1] + 1
             self._backoff[job_id] = (self.clock() + self.ERROR_BACKOFF_S[min(n, 3) - 1], n)
-            if retry_in is not None:  # e.g. MusicBrainz or slskd briefly unreachable
+            if retry_in is not None and not self._cancelled(job_id):  # e.g. MusicBrainz or slskd briefly unreachable
                 self.db.update_job(job_id, status=D.QUEUED, next_attempt_at=self.clock() + retry_in)
 
     # ------------------------------------------------------------------ helpers
+    def _cancelled(self, job_id: int) -> bool:
+        """You can cancel a request while Crate waits for MusicBrainz or slskd: checked after each wait, before the
+        next step would set the request going again."""
+        return self.db.job(job_id)["status"] == D.CANCELLED
+
     def _releases(self, job) -> list[Release]:
         return [Release.from_dict(r) for r in json.loads(job["releases_json"] or "[]")]
 
@@ -189,6 +197,8 @@ class Worker:
         return f"crate://request/{job_id}"  # opens the request in the Crate app
 
     async def _attention(self, job_id: int, reason: str) -> None:
+        if self._cancelled(job_id):
+            return
         job = self.db.job(job_id)
         self.db.update_job(job_id, status=D.NEEDS_ATTENTION, reason=reason)
         self.db.log(job_id, f"needs attention: {reason}")
@@ -200,6 +210,8 @@ class Worker:
                                  kind="needs_attention", job=self.db.job(job_id), extra={"candidate": best})
 
     async def retry_later(self, job_id: int, reason: str) -> None:
+        if self._cancelled(job_id):
+            return
         job = self.db.job(job_id)
         hours = self.s.retry_hours
         r = job["round"]
@@ -238,6 +250,8 @@ class Worker:
                 self.db.log(job_id, f"MusicBrainz: {rg['artist']} – {rg['title']} ({len(releases)} releases)")
             else:
                 await self._resolve_elsewhere(job)
+            if self._cancelled(job_id):
+                return
             job = self.db.job(job_id)
 
         out_on = _release_day(job["release_date"])
@@ -259,13 +273,18 @@ class Worker:
         merged: dict[str, dict] = {}
         for q in build_queries(job["artist"], job["album"]):
             responses = await self.slskd.search(q, self.s.search_timeout_s)
+            if self._cancelled(job_id):
+                return
             self.db.log(job_id, f'search "{q}": {len(responses)} users responded')
             for r in responses:
                 m = merged.setdefault(r["username"], {**r, "files": []})
                 have = {f["filename"] for f in m["files"]}
                 m["files"].extend(f for f in r.get("files") or [] if f["filename"] not in have)
 
-        if not merged and not await self.check_online():
+        offline = not merged and not await self.check_online()
+        if self._cancelled(job_id):
+            return
+        if offline:
             # The connection dropped during the search: that "nothing found" says nothing about the album.
             self.db.update_job(job_id, status=D.QUEUED, next_attempt_at=self.clock() + 60)
             self.db.log(job_id, "Soulseek went offline during the search; searching again once it's back")
@@ -348,7 +367,7 @@ class Worker:
             if self.db.downloads(job["id"], status="done") or self.db.downloads(job["id"], status="active"):
                 continue
             rg = await self.mb.find_release_group(job["artist"], job["album"])
-            if not rg:
+            if not rg or self._cancelled(job["id"]):
                 continue
             self.db.update_job(job["id"], rg_mbid=rg["id"], source=None, releases_json=None, release_id=None,
                                status=D.QUEUED, reason=None, next_attempt_at=None, round=0)
@@ -358,6 +377,8 @@ class Worker:
     # ------------------------------------------------------------------ choosing sources
     async def next_source(self, job_id: int, prefer: int | None = None) -> None:
         """Start the best untried source for whatever tracks are still missing."""
+        if self._cancelled(job_id):
+            return
         job = self.db.job(job_id)
         if self.db.downloads(job_id, status="active"):
             return
@@ -403,7 +424,12 @@ class Worker:
                 self.db.update_candidate(c["id"], status="failed", reason=f"enqueue failed: {e}")
                 self.db.log(job_id, f"{c['username']}: couldn't queue ({e})")
                 tried += 1
+                if self._cancelled(job_id):
+                    return
                 continue
+            if self._cancelled(job_id):  # while slskd was taking them: take them back
+                await self._stop_transfers(c["username"], {f.filename for _, f in picks})
+                return
             for p, f in picks:
                 self.db.add_download(job_id, c["id"], p, c["username"], f.filename, f.size)
             self.db.update_candidate(c["id"], status="active")
@@ -427,6 +453,8 @@ class Worker:
         succeeded, ended = [], []
         for username in {d["username"] for d in active}:
             transfers = {t["filename"]: t for t in await self.slskd.user_downloads(username)}
+            if self._cancelled(job_id):
+                return
             for d in active:
                 if d["username"] != username:
                     continue
@@ -515,12 +543,14 @@ class Worker:
 
     def locate(self, remote: str, size: int) -> str | None:
         """slskd saves to <downloads>/<remote parent folder>/<file name>."""
-        parts = split_path(remote)
+        parts = [p for p in split_path(remote) if p not in (".", "..")]  # the name comes from a stranger's computer
+        if not parts:
+            return None
         root = Path(self.s.slskd_download_dir)
         guess = root / parts[-2] / parts[-1] if len(parts) > 1 else root / parts[-1]
         if guess.is_file():
             return str(guess)
-        for p in root.rglob(parts[-1]):
+        for p in root.rglob(glob.escape(parts[-1])):
             if p.is_file() and (not size or p.stat().st_size == size):
                 return str(p)
         return None
@@ -528,13 +558,26 @@ class Worker:
     async def fail_source(self, job_id: int, cid: int, reason: str) -> None:
         """Cancel everything still pending from this source; keep what already passed."""
         c = self.db.candidate(cid)
-        for d in self.db.downloads(job_id, status="active", candidate_id=cid):
+        rows = self.db.downloads(job_id, status="active", candidate_id=cid)
+        for d in rows:
             if d["transfer_id"]:
                 await self.slskd.cancel(d["username"], d["transfer_id"])
             self.db.update_download(d["id"], status="cancelled", reason=reason)
+        unseen = {d["filename"] for d in rows if not d["transfer_id"]}  # queued since the last poll: no ID yet
+        if unseen:
+            await self._stop_transfers(c["username"], unseen)
         if c["status"] != "failed":
             self.db.update_candidate(cid, status="failed", reason=reason)
             self.db.log(job_id, f"{c['username']}: {reason}; moving on")
+
+    async def _stop_transfers(self, username: str, filenames: set[str]) -> None:
+        """Cancels transfers Crate only knows by name. Best effort: a transfer that carries on does no harm."""
+        try:
+            for t in await self.slskd.user_downloads(username):
+                if t["filename"] in filenames and t.get("id"):
+                    await self.slskd.cancel(username, str(t["id"]))
+        except Exception as e:
+            log.warning("couldn't cancel transfers from %s: %s", username, e)
 
     # ------------------------------------------------------------------ hand-off
     async def finish(self, job_id: int) -> None:
@@ -563,7 +606,9 @@ class Worker:
             return await self.next_source(job_id)
 
         old = job["upgrade_of"] if "upgrade_of" in job.keys() else None
-        moved = await asyncio.to_thread(self._retire, Path(old)) if old else None
+        # Filed part-way by an earlier attempt: the old copy has gone already, and what's in the folder now is new
+        resuming = await asyncio.to_thread(self._partly_filed, plan)
+        moved = await asyncio.to_thread(self._retire, Path(old)) if old and not (resuming and Path(old) == dest) else None
         if moved:
             self.db.log(job_id, f"moved the old copy to {moved}")
             if self.library:
@@ -612,6 +657,10 @@ class Worker:
             raise RuntimeError(f"the downloads folder {self.s.slskd_download_dir} isn't available "
                                f"(is the drive mounted?)")
         return [did for did, src, target, _ in plan if not src.is_file() and not target.is_file()]
+
+    @staticmethod
+    def _partly_filed(plan) -> bool:
+        return any(target.is_file() and not src.is_file() for _, src, target, _ in plan)
 
     @staticmethod
     def _file(plan, dest: Path, release, rg_mbid, discs: int, first_release: str | None = None) -> list[tuple[int, Path]]:
@@ -665,7 +714,7 @@ class Worker:
         await self.next_source(job_id, prefer=cid)
 
     async def cancel(self, job_id: int) -> None:
+        self.db.update_job(job_id, status=D.CANCELLED)  # first, so the loop leaves it alone from here on
         for c in {d["candidate_id"] for d in self.db.downloads(job_id, status="active")}:
             await self.fail_source(job_id, c, "request cancelled")
-        self.db.update_job(job_id, status=D.CANCELLED)
         self.db.log(job_id, "cancelled")

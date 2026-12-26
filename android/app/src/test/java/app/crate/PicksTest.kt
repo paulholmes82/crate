@@ -1,5 +1,7 @@
 package app.crate
 
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.Dispatcher
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
@@ -193,5 +195,29 @@ class PicksTest {
         badge.seen(listOf("2026-12-08|From your artists"))
         assertEquals(0, badge.unseen)
         assertEquals(setOf("2026-12-04|Music Picks", "2026-12-08|From your artists"), prefs.seenIssues)
+    }
+
+    @Test
+    fun hidingTwoPicksAtOnceHidesBoth() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl!!.encodedPath
+                return if (path == "/picks") MockResponse().setBody("""{"issues":[{"week":"2026-12-04"}],"week":"2026-12-04",
+                    "title":"Music Picks","picks":[{"id":1,"artist":"A","album":"One"},{"id":2,"artist":"B","album":"Two"},
+                    {"id":3,"artist":"C","album":"Three"}]}""")
+                else MockResponse().setBody("{}").setHeadersDelay(if (path == "/picks/1/hide") 1 else 2, TimeUnit.SECONDS)
+            }
+        }
+        val prefs = Prefs(ApplicationProvider.getApplicationContext()).apply {
+            serverUrl = server.url("/").toString(); token = "t"
+        }
+        rule.setContent { CrateTheme { PicksScreen(Api(prefs), null, onAlbum = {}, onMessage = {}) } }
+        fun there(id: Int) = rule.onAllNodes(hasTestTag("pick-$id")).fetchSemanticsNodes().isNotEmpty()
+        rule.waitUntil(5000) { there(1) }
+        for (id in 1..2) rule.onNode(hasText("Not interested") and hasAnyAncestor(hasTestTag("pick-$id")),
+            useUnmergedTree = true).performClick()
+        rule.waitUntil(8000) { !there(2) }
+        assertEquals(false, there(1))
+        assertEquals(true, there(3))
     }
 }

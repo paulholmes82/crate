@@ -69,6 +69,7 @@ import app.crate.data.Api
 import app.crate.data.Jobs
 import app.crate.data.PicksBadge
 import app.crate.data.Prefs
+import app.crate.data.attempt
 import app.crate.ui.CrateTheme
 import app.crate.ui.AlbumScreen
 import app.crate.ui.ArtistScreen
@@ -210,17 +211,16 @@ private fun App(prefs: Prefs, api: Api, incoming: Incoming?, consumed: () -> Uni
             is Incoming.Picks -> nav.navigate(Routes.picks(i.week, i.title)) { popUpTo(Routes.REQUESTS) }
             is Incoming.Artist -> nav.navigate(Routes.artist(i.name)) { launchSingleTop = true }
             is Incoming.Library -> nav.navigate(Routes.upgrades(i.show)) { launchSingleTop = true }
-            is Incoming.Get -> try {
-                val job = if (i.mbid != null) api.createByMbid(i.mbid)
+            is Incoming.Get -> attempt {
+                if (i.mbid != null) api.createByMbid(i.mbid)
                 else api.create(Album(id = "", title = i.album, artist = i.artist))
+            }.onSuccess { job ->
                 say("Getting ${job.album}")
                 nav.navigate(Routes.detail(job.id))
-            } catch (e: Exception) {
-                say(e.message ?: "Couldn't request it")
-            }
+            }.onFailure { say(it.message ?: "Couldn't request it") }
             is Incoming.Share -> {
                 say("Looking up the link…")
-                val r = runCatching { api.share(i.text) }.getOrNull()
+                val r = attempt { api.share(i.text) }.getOrNull()
                 when (val to = shareDestination(r, i.fallback)) {
                     null -> say("Couldn't tell what that link is")
                     else -> nav.navigate(to) { launchSingleTop = true }

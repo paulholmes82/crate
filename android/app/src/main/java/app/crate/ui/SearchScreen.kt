@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import app.crate.data.Album
 import app.crate.data.Api
 import app.crate.data.SearchFilters
+import app.crate.data.attempt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -105,7 +106,7 @@ fun SearchScreen(api: Api, initialQuery: String?, onAlbum: (Album) -> Unit,
         running?.cancel()
         running = scope.launch {
             loading = true; error = null
-            try { results = api.search(q, filters) } catch (e: Exception) { error = e.message }
+            attempt { api.search(q, filters) }.onSuccess { results = it }.onFailure { error = it.message }
             loading = false
         }
     }
@@ -130,7 +131,10 @@ fun SearchScreen(api: Api, initialQuery: String?, onAlbum: (Album) -> Unit,
                     placeholder = { Text("Artist or album") },
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
                     trailingIcon = {
-                        if (query.isNotEmpty()) IconButton(onClick = { query = ""; results = null; error = null }) {
+                        if (query.isNotEmpty()) IconButton(onClick = {
+                            running?.cancel(); loading = false
+                            query = ""; results = null; error = null
+                        }) {
                             Icon(Icons.Filled.Clear, "Clear")
                         }
                     },
@@ -178,13 +182,9 @@ fun SearchScreen(api: Api, initialQuery: String?, onAlbum: (Album) -> Unit,
             items(list.orEmpty(), key = { it.id }) { album ->
                 AlbumItem(album, requested[album.id], { onAlbum(album) }) {
                     scope.launch {
-                        try {
-                            val job = api.create(album)
-                            requested[album.id] = job.id
-                            onMessage("Getting ${album.title}")
-                        } catch (e: Exception) {
-                            onMessage(e.message ?: "Couldn't request it")
-                        }
+                        attempt { api.create(album) }
+                            .onSuccess { requested[album.id] = it.id; onMessage("Getting ${album.title}") }
+                            .onFailure { onMessage(it.message ?: "Couldn't request it") }
                     }
                 }
             }

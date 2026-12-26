@@ -43,6 +43,7 @@ import app.crate.data.Album
 import app.crate.data.Api
 import app.crate.data.ArtistOption
 import app.crate.data.ArtistPage
+import app.crate.data.attempt
 import kotlinx.coroutines.launch
 
 /** Which of an artist's releases to list. */
@@ -81,20 +82,20 @@ fun ArtistScreen(api: Api, name: String?, id: String?, onAlbum: (Album) -> Unit,
 
     LaunchedEffect(name, pickedId, load) {
         error = null
-        runCatching { api.artist(name, pickedId) }
+        attempt { api.artist(name, pickedId) }
             .onSuccess { page = it }.onFailure { error = it.message ?: "Couldn't load the artist" }
     }
     var shows by remember { mutableStateOf<List<app.crate.data.TourShow>>(emptyList()) }
     val loaded = page
     LaunchedEffect(loaded?.id, loaded?.tours) {
         if (loaded?.tours == true && loaded.name.isNotBlank()) {
-            shows = runCatching { api.tours(loaded.name).shows }.getOrDefault(emptyList())  // nice to have: quiet on failure
+            shows = attempt { api.tours(loaded.name).shows }.getOrDefault(emptyList())  // nice to have: quiet on failure
         }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     fun getOne(a: Album) = scope.launch {
-        runCatching { api.create(a) }.onSuccess { requested[a.id] = it.id; onMessage("Getting ${a.title}") }
+        attempt { api.create(a) }.onSuccess { requested[a.id] = it.id; onMessage("Getting ${a.title}") }
             .onFailure { onMessage(it.message ?: "Couldn't request it") }
     }
 
@@ -106,7 +107,7 @@ fun ArtistScreen(api: Api, name: String?, id: String?, onAlbum: (Album) -> Unit,
         when {
             p?.choose != null -> Chooser(p.name.ifBlank { name.orEmpty() }, p.choose) { option ->
                 scope.launch {
-                    runCatching { api.chooseArtist(name.orEmpty(), option) }
+                    attempt { api.chooseArtist(name.orEmpty(), option) }
                     page = null
                     pickedId = option.id
                 }
@@ -174,7 +175,7 @@ fun ArtistScreen(api: Api, name: String?, id: String?, onAlbum: (Album) -> Unit,
                 confirm = null
                 busy = true
                 scope.launch {
-                    runCatching { api.createMany(list) }
+                    attempt { api.createMany(list) }
                         .onSuccess { r ->
                             list.forEach { requested[it.id] = -1 }
                             onMessage(if (r.created == 1) "Getting 1 album" else "Getting ${r.created} albums")

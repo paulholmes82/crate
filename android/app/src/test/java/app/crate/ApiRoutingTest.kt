@@ -155,4 +155,23 @@ class ApiRoutingTest {
         assertNull(api.test(Route.Remote))         // Cloudflare works
         assertEquals(1, remote.requestCount)
     }
+
+    @Test
+    fun theServersOwnWordsAreShownAsWritten() = runBlocking {
+        prefs.serverUrl = home.url("/").toString()
+        home.enqueue(ok("""{"detail":"No album called \"Low\" here"}""").setResponseCode(404))
+        home.enqueue(ok("""{"detail":[{"msg":"Field required"}]}""").setResponseCode(422))
+        val api = Api(prefs)
+        assertEquals("No album called \"Low\" here", runCatching { api.requests() }.exceptionOrNull()?.message)
+        assertEquals("Server error 422", runCatching { api.requests() }.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun aPlayersIdArrivesAsPlexGaveIt() = runBlocking {
+        prefs.serverUrl = home.url("/").toString()
+        home.enqueue(ok("{}"))
+        Api(prefs).playerCommand("ab c/1", "next")
+        val path = home.takeRequest(1, TimeUnit.SECONDS)!!.requestUrl!!.pathSegments
+        assertEquals(listOf("nowplaying", "ab c/1", "next"), path)
+    }
 }

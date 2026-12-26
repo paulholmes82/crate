@@ -16,6 +16,21 @@ _LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 def _lucene_escape(text: str) -> str:
     return _LUCENE_SPECIAL.sub(r"\\\1", text)
 
+
+def credit(rg: dict) -> str:
+    """A release group's artist as credited: "Artist A feat. Artist B"."""
+    return "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
+
+
+def full_type(rg: dict) -> str | None:
+    """"Album", "Album + Live"..."""
+    return " + ".join(filter(None, [rg.get("primary-type")] + (rg.get("secondary-types") or []))) or None
+
+
+def cover_url(rg_mbid: str | None, size: int = 250) -> str | None:
+    return f"https://coverartarchive.org/release-group/{rg_mbid}/front-{size}" if rg_mbid else None
+
+
 NON_AUDIO_MEDIA = {"DVD", "DVD-Video", "Blu-ray", "VHS", "Data CD"}
 
 
@@ -78,15 +93,14 @@ class MusicBrainz:
         return {}
 
     async def find_release_group(self, artist: str, album: str) -> dict | None:
-        q = f'releasegroup:"{album}" AND artist:"{artist}"'
+        q = f'releasegroup:"{_lucene_escape(album)}" AND artist:"{_lucene_escape(artist)}"'
         data = await self._get("/release-group", {"query": q, "limit": 10})
         best, best_score = None, 0.0
         for rg in data.get("release-groups", []):
-            credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
-            s = 0.6 * title_sim(album, rg["title"]) + 0.4 * title_sim(artist, credit)
+            s = 0.6 * title_sim(album, rg["title"]) + 0.4 * title_sim(artist, credit(rg))
             s += min(int(rg.get("score", 0)), 100) / 1000  # small tie-breaker from MB's own score
             if s > best_score:
-                best, best_score = {"id": rg["id"], "title": rg["title"], "artist": credit,
+                best, best_score = {"id": rg["id"], "title": rg["title"], "artist": credit(rg),
                                     "type": rg.get("primary-type"),
                                     "date": rg.get("first-release-date") or ""}, s
         return best if best_score >= 0.75 else None
@@ -137,22 +151,20 @@ class MusicBrainz:
             if rg["id"] in seen or (studio_only and rg.get("secondary-types")):
                 continue
             seen.add(rg["id"])
-            credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
             out.append({
                 "id": rg["id"],
                 "title": rg["title"],
-                "artist": credit,
+                "artist": credit(rg),
                 "year": (rg.get("first-release-date") or "")[:4] or None,
                 "date": rg.get("first-release-date") or None,
-                "type": " + ".join(filter(None, [rg.get("primary-type")] + rg.get("secondary-types", []))) or None,
-                "cover_url": f"https://coverartarchive.org/release-group/{rg['id']}/front-250",
+                "type": full_type(rg),
+                "cover_url": cover_url(rg["id"]),
             })
         return out[:60]
 
     async def release_group(self, rg_id: str) -> dict:
         rg = await self._get(f"/release-group/{rg_id}", {"inc": "artist-credits"})
-        credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
-        return {"id": rg["id"], "title": rg["title"], "artist": credit, "type": rg.get("primary-type"),
+        return {"id": rg["id"], "title": rg["title"], "artist": credit(rg), "type": rg.get("primary-type"),
                 "date": rg.get("first-release-date") or ""}
 
     async def releases(self, rg_id: str, artist: str) -> list[Release]:
@@ -210,8 +222,7 @@ class MusicBrainz:
         for rg in data.get("release-groups", []):
             if rg.get("secondary-types"):
                 continue  # live, compilation, remix, soundtrack...
-            credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
-            out.append({"id": rg["id"], "title": rg["title"], "artist": credit, "type": rg.get("primary-type"),
+            out.append({"id": rg["id"], "title": rg["title"], "artist": credit(rg), "type": rg.get("primary-type"),
                         "date": rg.get("first-release-date") or None})
         return out
 
@@ -260,7 +271,6 @@ class MusicBrainz:
         await self.http.aclose()
 
 
-
 def _format_summary(media: list[dict]) -> str:
     """[CD, CD] -> "2×CD"; [CD, DVD] -> "CD + DVD"."""
     counts: dict[str, int] = {}
@@ -273,7 +283,6 @@ def _format_summary(media: list[dict]) -> str:
 async def album_details(mb: MusicBrainz, rg_id: str) -> dict:
     """A release group for the app's album page: the main edition's tracklist, plus the other editions."""
     rg = await mb._get(f"/release-group/{rg_id}", {"inc": "artist-credits"})
-    credit = "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
     data = await mb._get("/release", {"release-group": rg_id, "inc": "recordings+media+labels", "limit": 100})
     rels = data.get("releases", [])
     rels.sort(key=lambda r: (r.get("status") != "Official", r.get("date") or "9999"))
@@ -311,8 +320,7 @@ async def album_details(mb: MusicBrainz, rg_id: str) -> dict:
                          "country": r.get("country") or None, "format": fmt or None, "label": label(r),
                          "tracks": n, "status": r.get("status"),
                          "disambiguation": r.get("disambiguation") or None})
-    kinds = " + ".join(filter(None, [rg.get("primary-type")] + rg.get("secondary-types", []))) or None
-    return {"id": rg["id"], "source": "musicbrainz", "title": rg["title"], "artist": credit, "type": kinds,
+    return {"id": rg["id"], "source": "musicbrainz", "title": rg["title"], "artist": credit(rg), "type": full_type(rg),
             "date": rg.get("first-release-date") or None, "label": label(main) if main else None,
-            "cover_url": f"https://coverartarchive.org/release-group/{rg['id']}/front-500",
+            "cover_url": cover_url(rg["id"], 500),
             "link": f"https://musicbrainz.org/release-group/{rg['id']}", "tracks": tracks, "editions": editions[:20]}

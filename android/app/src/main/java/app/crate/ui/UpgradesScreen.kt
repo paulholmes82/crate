@@ -40,6 +40,7 @@ import app.crate.data.LibraryUpgrades
 import app.crate.data.UnplayedAlbum
 import app.crate.data.Unplayed
 import app.crate.data.UpgradeItem
+import app.crate.data.attempt
 import kotlinx.coroutines.launch
 
 /** "MP3 · 10 tracks · played 40 times", or for gaps "7 of 9 tracks · FLAC". */
@@ -81,13 +82,13 @@ fun UpgradesScreen(api: Api, onOpenRequest: (Int) -> Unit, onMessage: (String) -
     val gaps = tab == Tab.Gaps
     var unplayed by remember { mutableStateOf<Unplayed?>(null) }
     LaunchedEffect(tab == Tab.Unplayed, load) {
-        if (tab == Tab.Unplayed) runCatching { api.unplayed() }.onSuccess { unplayed = it }
+        if (tab == Tab.Unplayed) attempt { api.unplayed() }.onSuccess { unplayed = it }
             .onFailure { onMessage(it.message ?: "Couldn't load the never-played list") }
     }
     val asked = remember { mutableStateMapOf<String, Int>() }
     val scope = rememberCoroutineScope()
     LaunchedEffect(load) {
-        runCatching { api.upgrades() }.onSuccess { data = it; error = null }.onFailure { error = it.message }
+        attempt { api.upgrades() }.onSuccess { data = it; error = null }.onFailure { error = it.message }
     }
     val u = data
     when {
@@ -155,7 +156,7 @@ fun UpgradesScreen(api: Api, onOpenRequest: (Int) -> Unit, onMessage: (String) -
                         if (request != null) OutlinedButton(onClick = { onOpenRequest(request) }) { Text("Requested") }
                         else FilledTonalButton(onClick = {
                             scope.launch {
-                                runCatching { api.upgrade(a.path, if (gaps) "complete" else "flac") }
+                                attempt { api.upgrade(a.path, if (gaps) "complete" else "flac") }
                                     .onSuccess { asked[a.path] = it.id; onMessage("Getting ${a.album}") }
                                     .onFailure { onMessage(it.message ?: "Couldn't ask for it") }
                             }

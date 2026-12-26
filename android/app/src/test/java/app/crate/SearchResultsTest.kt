@@ -1,5 +1,8 @@
 package app.crate
 
+import java.util.concurrent.TimeUnit
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.Dispatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -65,5 +68,25 @@ class SearchResultsTest {
         assertEquals("rg-asked", opened?.id)
         assertEquals("/search", server.takeRequest().requestUrl!!.encodedPath)
         assertEquals(1, server.requestCount) // opening with a query searches once, not twice
+    }
+
+    @Test
+    fun changingAFilterMidSearchShowsTheNewResults_notAnError() {
+        fun answer(id: String) = MockResponse().setHeader("Content-Type", "application/json")
+            .setBody("""[{"id":"$id","title":"$id","artist":"Hammock"}]""")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) =
+                if (request.requestUrl!!.queryParameter("type") == null) answer("first").setHeadersDelay(1, TimeUnit.SECONDS)
+                else answer("second").setHeadersDelay(2, TimeUnit.SECONDS)
+        }
+        val prefs = Prefs(ApplicationProvider.getApplicationContext()).apply {
+            serverUrl = server.url("/").toString(); token = "t"
+        }
+        rule.setContent { CrateTheme { SearchScreen(Api(prefs), "hammock", onAlbum = {}, onMessage = {}) } }
+        rule.waitUntil(5000) { server.requestCount == 1 }
+        rule.onNode(hasText("Albums")).performClick()  // the first search is still running
+        rule.waitUntil(8000) { rule.onAllNodes(hasTestTag("result-second")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, rule.onAllNodes(hasText("Search didn't work")).fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodes(hasTestTag("result-first")).fetchSemanticsNodes().size)
     }
 }

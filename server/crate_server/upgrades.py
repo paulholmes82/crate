@@ -22,6 +22,7 @@ import httpx
 
 from . import db as D
 from .library import key
+from .notify import a_few, count
 
 log = logging.getLogger(__name__)
 
@@ -138,10 +139,8 @@ class Upgrades:
                        (str(self.clock()),))
         if not found or not self.notifier:
             return False
-        n = len(found)
-        names = ", ".join(f"{a['artist']} – {a['album']}" for a in found[:3]) + (f" and {n - 3} more" if n > 3 else "")
         link = "crate://upgrades?show=unplayed"
-        await self.notifier.send(f"Fetched but never played: {n} {'album' if n == 1 else 'albums'}", names,
+        await self.notifier.send(f"Fetched but never played: {count(len(found), 'album')}", a_few(found, 3),
                                  tags=["zzz"], click=link, kind="unplayed", extra={"url": link})
         return True
 

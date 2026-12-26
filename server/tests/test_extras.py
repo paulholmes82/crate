@@ -172,6 +172,16 @@ def test_tour_places_and_the_endpoint_without_a_key():
     assert parse_places("A:1:2:3;bad;B:x:2:3") == [("A", 1.0, 2.0, 3)]
     s = Settings(db_path=":memory:", api_token="t")
     w = Worker(s, D.DB(":memory:"), None, None, None, None)
+
+    class OnePage:
+        async def page(self, id_):
+            return {"id": id_, "name": "X", "albums": []}
+    w.artists = OnePage()
+
+    def artist_page(c):
+        return c.get("/artists?id=x", headers={"Authorization": "Bearer t"}).json()
     with TestClient(create_app(s, worker=w, start_worker=False)) as c:
         assert c.get("/artists/tours?name=X", headers={"Authorization": "Bearer t"}).json() == {"enabled": False, "shows": []}
-    assert '"tours": bool(w.tours)' in open(__import__("crate_server.api").api.__file__).read()  # artist pages say
+        assert artist_page(c)["tours"] is False  # artist pages say whether there are tour dates to ask for
+        w.tours = object()
+        assert artist_page(c)["tours"] is True

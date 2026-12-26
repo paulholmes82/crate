@@ -1,5 +1,6 @@
 package app.crate
 
+import app.crate.push.Push
 import android.Manifest
 import android.app.Application
 import android.app.Notification
@@ -192,6 +193,31 @@ class NotificationsTest {
     fun unreadablePushesAreIgnored() {
         assertNull(PushEvent.parse("not json".toByteArray()))
         pushFromServer("garbage")
+        assertTrue(shadowOf(nm).activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun theFallbackAnnouncesTheFirstRequestEver() = runBlocking {
+        server.enqueue(MockResponse().setBody("[]"))
+        server.enqueue(MockResponse().setBody("""[{"id":1,"artist":"Hammock","album":"Universalis","status":"imported"}]"""))
+        val worker = TestListenableWorkerBuilder<CheckWorker>(app as Context).build()
+        worker.doWork()
+        worker.doWork()
+        assertEquals(1, shadowOf(nm).activeNotifications.size)
+    }
+
+    @Test
+    fun theFallbackStartsAfreshAfterInstantNotificationsStop() = runBlocking {
+        val list = """[{"id":1,"artist":"A","album":"One","status":"imported"},{"id":2,"artist":"B","album":"Two","status":"imported"}]"""
+        prefs.seenStatuses = mapOf(1 to "queued")  // from before instant notifications worked, months ago
+        server.enqueue(MockResponse().setBody("""{"id":1,"devices":1}"""))
+        prefs.pushSentTo = ""
+        prefs.pushEndpoint = "https://ntfy.example/x"
+        Push.sendEndpoint(app as Context)
+        val until = System.currentTimeMillis() + 5000
+        while (prefs.pushSentTo.isBlank() && System.currentTimeMillis() < until) Thread.sleep(20)
+        server.enqueue(MockResponse().setBody(list))
+        TestListenableWorkerBuilder<CheckWorker>(app as Context).build().doWork()
         assertTrue(shadowOf(nm).activeNotifications.isEmpty())
     }
 }

@@ -1,12 +1,16 @@
 package app.crate.data
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -518,13 +522,14 @@ class Prefs(context: Context) {
     var pushProblem: String
         get() = str("push_problem")
         set(v) = put("push_problem", v)
-    /** The fallback check's last view of each request's status, as "id=status,id=status". */
-    var seenStatuses: Map<Int, String>
-        get() = str("seen_statuses").split(',').mapNotNull {
+    /** The fallback check's last view of each request's status, as "id=status,id=status". Null: hasn't looked yet. */
+    var seenStatuses: Map<Int, String>?
+        get() = if (!p.contains("seen_statuses")) null else str("seen_statuses").split(',').mapNotNull {
             val (k, v) = it.split('=', limit = 2).takeIf { p -> p.size == 2 } ?: return@mapNotNull null
             k.toIntOrNull()?.let { id -> id to v }
         }.toMap()
-        set(v) = put("seen_statuses", v.entries.joinToString(",") { "${it.key}=${it.value}" })
+        set(v) = if (v == null) p.edit().remove("seen_statuses").apply()
+            else put("seen_statuses", v.entries.joinToString(",") { "${it.key}=${it.value}" })
 
     /** Picks issues already looked at (their keys), for the Picks tab's badge. Null until the first check. */
     var seenIssues: Set<String>?
@@ -605,7 +610,7 @@ class Api(private val prefs: Prefs) {
 
     private fun url(r: Route, path: String, query: Map<String, String>): HttpUrl =
         base(r)!!.newBuilder().apply {
-            path.trim('/').split('/').forEach { addPathSegment(it) }
+            path.trim('/').split('/').forEach { addEncodedPathSegment(it) }
             query.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build()
 
@@ -664,8 +669,8 @@ class Api(private val prefs: Prefs) {
     }
 
     private fun detail(body: String): String? = runCatching {
-        json.parseToJsonElement(body).let { (it as kotlinx.serialization.json.JsonObject)["detail"] }
-            ?.toString()?.trim('"')
+        // A string when Crate wrote it; FastAPI's own (422) is a list, which isn't for reading.
+        (json.parseToJsonElement(body).jsonObject["detail"] as? JsonPrimitive)?.contentOrNull
     }.getOrNull()
 
     private suspend inline fun <reified T> get(path: String, query: Map<String, String> = emptyMap()): T =
@@ -731,12 +736,12 @@ class Api(private val prefs: Prefs) {
     suspend fun nowPlaying(artSize: Int = 240): NowPlaying = get("nowplaying", mapOf("art" to artSize.toString()))
     /** previous, next, play or pause on a Plex player. */
     suspend fun playerCommand(playerId: String, command: String) {
-        call("POST", "nowplaying/${java.net.URLEncoder.encode(playerId, "UTF-8")}/$command", body = "{}")
+        call("POST", "nowplaying/${Uri.encode(playerId)}/$command", body = "{}")
     }
     /** The album's link in Plex/Plexamp, or null if Plex isn't set up on the server or doesn't have it. */
     suspend fun plexLink(artist: String, album: String): String? =
         get<PlexLink>("plex", mapOf("artist" to artist, "album" to album)).url
-    suspend fun album(id: String): AlbumDetail = get("albums/$id")
+    suspend fun album(id: String): AlbumDetail = get("albums/${Uri.encode(id, ":")}")  // deezer:123
     suspend fun albumByName(artist: String, album: String): AlbumDetail =
         get("albums", mapOf("artist" to artist, "album" to album))
     suspend fun rescanLibrary(): LibraryStatus = post("library/scan")
