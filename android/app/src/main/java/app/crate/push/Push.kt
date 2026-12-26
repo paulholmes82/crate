@@ -94,6 +94,7 @@ object Push {
                 prefs.pushSentTo = prefs.pushEndpoint
                 prefs.pushProblem = ""
                 work(app)?.cancelUniqueWork(CHECK)
+                prefs.seenStatuses = null  // if the check is ever needed again, it starts from how things are then
             } catch (e: Exception) {
                 Log.w(TAG, "couldn't register with the server", e)
                 prefs.pushProblem = "Couldn't tell Crate where to send notifications (${e.message}). Checking every 15 minutes."
@@ -155,7 +156,7 @@ class CheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         if (!prefs.configured) return Result.success()
         val jobs = try { Api(prefs).requests() } catch (e: Exception) { return Result.retry() }
         val seen = prefs.seenStatuses
-        changes(seen, jobs, firstLook = seen.isEmpty()).forEach { Notify.show(applicationContext, it) }
+        changes(seen.orEmpty(), jobs, firstLook = seen == null).forEach { Notify.show(applicationContext, it) }
         prefs.seenStatuses = jobs.associate { it.id to it.status }
         return Result.success()
     }

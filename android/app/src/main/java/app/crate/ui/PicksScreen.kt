@@ -49,6 +49,7 @@ import app.crate.data.Api
 import app.crate.data.Pick
 import app.crate.data.PicksIssue
 import app.crate.data.PicksWeek
+import app.crate.data.attempt
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -100,11 +101,10 @@ fun PicksScreen(api: Api, initialWeek: String?, initialTitle: String? = null, on
 
     LaunchedEffect(week, title, reload) {
         loading = true
-        try {
-            val d = api.picks(week, title)
+        attempt { api.picks(week, title) }.onSuccess { d ->
             data = d; error = null
             if (d.week != null && d.title != null) onSeen(PicksIssue(d.week, d.title))
-        } catch (e: Exception) { error = e.message }
+        }.onFailure { error = it.message }
         loading = false
     }
 
@@ -138,13 +138,10 @@ fun PicksScreen(api: Api, initialWeek: String?, initialTitle: String? = null, on
                             TextButton(enabled = !gettingAll, onClick = {
                                 gettingAll = true
                                 scope.launch {
-                                    try {
-                                        val r = api.getIssue(d.week, d.title)
+                                    attempt { api.getIssue(d.week, d.title) }.onSuccess { r ->
                                         onMessage(if (r.requested == 1) "Getting 1 album" else "Getting ${r.requested} albums")
                                         reload++
-                                    } catch (e: Exception) {
-                                        onMessage(e.message ?: "Couldn't request them")
-                                    }
+                                    }.onFailure { onMessage(it.message ?: "Couldn't request them") }
                                     gettingAll = false
                                 }
                             }) { Text("Get all $left") }
@@ -154,27 +151,22 @@ fun PicksScreen(api: Api, initialWeek: String?, initialTitle: String? = null, on
                 items(d.picks, key = { it.id }) { pick ->
                     PickCard(pick, requested[pick.id], { onAlbum(pick) }, onHide = {
                         scope.launch {
-                            try {
+                            attempt {
                                 api.hidePick(pick.id)
-                                data = d.copy(picks = d.picks.filter { it.id != pick.id })
+                                data = data?.let { now -> now.copy(picks = now.picks.filter { it.id != pick.id }) }
                                 if (onUndoable("Won't suggest ${pick.album} again")) {
                                     api.hidePick(pick.id, hidden = false)
                                     reload++
                                 }
-                            } catch (e: Exception) {
-                                onMessage(e.message ?: "Couldn't hide it")
-                            }
+                            }.onFailure { onMessage(it.message ?: "Couldn't hide it") }
                         }
                     }) {
                         scope.launch {
-                            try {
-                                val job = api.create(Album(id = pick.mbid.orEmpty(), title = pick.album, artist = pick.artist),
+                            attempt {
+                                api.create(Album(id = pick.mbid.orEmpty(), title = pick.album, artist = pick.artist),
                                     origin = app.crate.data.pickOrigin(d.title))
-                                requested[pick.id] = job.id
-                                onMessage("Getting ${pick.album}")
-                            } catch (e: Exception) {
-                                onMessage(e.message ?: "Couldn't request it")
-                            }
+                            }.onSuccess { requested[pick.id] = it.id; onMessage("Getting ${pick.album}") }
+                                .onFailure { onMessage(it.message ?: "Couldn't request it") }
                         }
                     }
                 }

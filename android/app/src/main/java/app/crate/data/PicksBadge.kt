@@ -14,7 +14,7 @@ class PicksBadge(private val api: Api, private val prefs: Prefs) {
     val unseen get() = issues.count { it.count > 0 && it.key !in seen }
 
     suspend fun refresh() {
-        val list = try { api.pickIssues() } catch (e: Exception) { return }
+        val list = attempt { api.pickIssues() }.getOrElse { return }
         issues = list
         // The first time, everything already there counts as seen: the badge is for what arrives next.
         if (prefs.seenIssues == null) seen(list.map { it.key })

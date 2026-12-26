@@ -20,6 +20,7 @@ from collections import defaultdict
 import httpx
 
 from .library import key, norm
+from .notify import a_few, count
 from .watch import SKIP
 
 log = logging.getLogger(__name__)
@@ -263,10 +264,8 @@ class Suggester:
         if not self.notifier:
             return
         link = f"crate://picks?week={week}&title={urllib.parse.quote(TITLE)}"
-        n = len(found)
-        names = ", ".join(f"{p['artist']} – {p['album']}" for p in found[:3]) + (f" and {n - 3} more" if n > 3 else "")
         try:
-            await self.notifier.send(f"For you: {n} {'album' if n == 1 else 'albums'} to try", names,
+            await self.notifier.send(f"For you: {count(len(found), 'album')} to try", a_few(found, 3),
                                      tags=["sparkles"], click=link, kind="new_picks", extra={"url": link})
         except Exception:
             log.exception("couldn't send the For you notification")

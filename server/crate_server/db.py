@@ -78,7 +78,15 @@ class DB:
         self.log(cur.lastrowid, f"requested: {artist} – {album}")
         return cur.lastrowid
 
-    def find_open_job(self, artist: str, album: str) -> sqlite3.Row | None:
+    def find_open_job(self, artist: str, album: str, rg_mbid: str | None = None) -> sqlite3.Row | None:
+        """The newest live request for this album: by its MusicBrainz ID if there is one, else by name."""
+        if rg_mbid:
+            row = self.c.execute("SELECT * FROM jobs WHERE rg_mbid=? AND status NOT IN (?,?) ORDER BY id DESC LIMIT 1",
+                                 (rg_mbid, FAILED, CANCELLED)).fetchone()
+            if row:
+                return row
+        if not artist:
+            return None
         return self.c.execute(
             "SELECT * FROM jobs WHERE lower(artist)=lower(?) AND lower(album)=lower(?) "
             "AND status NOT IN (?,?) ORDER BY id DESC LIMIT 1", (artist, album, FAILED, CANCELLED)).fetchone()

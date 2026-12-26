@@ -12,7 +12,7 @@ dev = ["pytest>=8"]
 crate-server = "crate_server.api:main"
 
 [tool.setuptools]
-packages = ["crate_server"]
+packages = ["crate_server", "crate_server.routes"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

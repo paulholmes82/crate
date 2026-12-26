@@ -48,6 +48,7 @@ import app.crate.data.PlexWebhook
 import app.crate.data.WatchStatus
 import app.crate.data.Prefs
 import app.crate.data.Route
+import app.crate.data.attempt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -214,7 +215,7 @@ private fun LibraryCard(api: Api, onUpgrades: () -> Unit) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(tick) {
         while (true) {
-            try { st = api.libraryStatus(); error = null } catch (e: Exception) { error = e.message }
+            attempt { st = api.libraryStatus(); error = null }.onFailure { error = it.message }
             if (st?.scanning != true) break
             delay(2000)
         }
@@ -234,7 +235,7 @@ private fun LibraryCard(api: Api, onUpgrades: () -> Unit) {
         s?.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         OutlinedButton(enabled = s != null && !s.scanning, onClick = {
             scope.launch {
-                try { st = api.rescanLibrary(); tick++ } catch (e: Exception) { error = e.message }
+                attempt { st = api.rescanLibrary(); tick++ }.onFailure { error = it.message }
             }
         }) { Text("Rescan now") }
         OutlinedButton(onClick = onUpgrades) { Text("MP3s, missing tracks, never played") }
@@ -250,7 +251,7 @@ private fun PlexCard(api: Api) {
     var tick by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(tick) {
-        try { st = api.plexWebhook(); error = null } catch (e: Exception) { error = e.message }
+        attempt { st = api.plexWebhook(); error = null }.onFailure { error = it.message }
     }
     val s = st
     if (s != null && !s.enabled) return  // Plex isn't set up: nothing to show
@@ -262,7 +263,7 @@ private fun PlexCard(api: Api) {
             OutlinedButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
-                    try { api.setUpPlexWebhook(); tick++ } catch (e: Exception) { error = e.message }
+                    attempt { api.setUpPlexWebhook(); tick++ }.onFailure { error = it.message }
                     busy = false
                 }
             }) { Text(if (busy) "Setting up…" else "Turn on instant updates") }
@@ -287,7 +288,7 @@ private fun NewReleasesCard(api: Api) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(tick) {
         while (true) {
-            try { st = api.watchStatus(); error = null } catch (e: Exception) { error = e.message }
+            attempt { st = api.watchStatus(); error = null }.onFailure { error = it.message }
             if (st?.running != true) break
             delay(3000)
         }
@@ -300,7 +301,7 @@ private fun NewReleasesCard(api: Api) {
         s?.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         OutlinedButton(enabled = s != null && s.enabled && !s.running, onClick = {
             scope.launch {
-                try { st = api.checkNewReleases(); tick++ } catch (e: Exception) { error = e.message }
+                attempt { st = api.checkNewReleases(); tick++ }.onFailure { error = it.message }
             }
         }) { Text("Check now") }
     }

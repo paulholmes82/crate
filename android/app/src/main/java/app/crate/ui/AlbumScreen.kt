@@ -53,6 +53,7 @@ import app.crate.data.Api
 import app.crate.data.ApiException
 import app.crate.data.Edition
 import app.crate.data.sourceName
+import app.crate.data.attempt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,7 +89,7 @@ fun AlbumScreen(api: Api, id: String?, artist: String?, title: String?, onOpenRe
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(id, artist, title) {
-        val result = runCatching {
+        val result = attempt {
             if (!id.isNullOrBlank()) api.album(id) else api.albumByName(artist.orEmpty(), title.orEmpty())
         }
         withContext(Dispatchers.Main) {
@@ -102,7 +103,7 @@ fun AlbumScreen(api: Api, id: String?, artist: String?, title: String?, onOpenRe
     fun get(a: Album) {
         busy = true
         scope.launch {
-            val result = runCatching { api.create(a) }
+            val result = attempt { api.create(a) }
             withContext(Dispatchers.Main) { // back on the UI thread before touching state
                 result.onSuccess { requested = it.id; onMessage("Getting ${a.title}") }
                     .onFailure { onMessage(it.message ?: "Couldn't request it") }

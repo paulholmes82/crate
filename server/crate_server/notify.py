@@ -39,6 +39,16 @@ CREATE TABLE IF NOT EXISTS devices(
 FEATURES_COLUMN = "features"  # comma-separated, e.g. "nowplaying"
 
 
+def count(n: int, thing: str) -> str:
+    return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
+
+
+def a_few(albums: list[dict], show: int) -> str:
+    """"Artist – Album, Artist – Album and 3 more"."""
+    more = len(albums) - show
+    return ", ".join(f"{a['artist']} – {a['album']}" for a in albums[:show]) + (f" and {more} more" if more > 0 else "")
+
+
 def b64d(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 

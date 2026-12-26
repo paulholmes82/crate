@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
 import app.crate.data.Api
+import app.crate.data.attempt
 
 /** "Play in Plexamp" for an album in the library. Shows nothing unless Crate's server has Plex set up and Plex
  *  has the album (a just-filed album appears once Plex's scan finishes, usually within seconds). */
@@ -29,7 +30,7 @@ fun PlayInPlexamp(api: Api, artist: String, album: String, modifier: Modifier = 
     val context = LocalContext.current
     var url by remember(artist, album) { mutableStateOf<String?>(null) }
     LaunchedEffect(artist, album) {
-        url = try { api.plexLink(artist, album) } catch (e: Exception) { null }
+        url = attempt { api.plexLink(artist, album) }.getOrNull()
     }
     val link = url ?: return
     FilledTonalButton(modifier = modifier.testTag("play-in-plexamp"), onClick = {

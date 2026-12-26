@@ -55,6 +55,7 @@ import app.crate.data.sourceName
 import app.crate.data.Candidate
 import app.crate.data.Download
 import app.crate.data.JobDetail
+import app.crate.data.attempt
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
@@ -74,12 +75,12 @@ fun DetailScreen(api: Api, id: Int, onMessage: (String) -> Unit, onBack: () -> U
     val scope = rememberCoroutineScope()
 
     suspend fun load() {
-        try { job = api.request(id); error = null } catch (e: Exception) { error = e.message }
+        attempt { api.request(id) }.onSuccess { job = it; error = null }.onFailure { error = it.message }
     }
     LaunchedEffect(id) { while (true) { load(); delay(4_000) } }
 
     fun act(done: String, block: suspend () -> Unit) = scope.launch {
-        try { block(); onMessage(done); load() } catch (e: Exception) { onMessage(e.message ?: "That didn't work") }
+        attempt { block() }.onSuccess { onMessage(done); load() }.onFailure { onMessage(it.message ?: "That didn't work") }
     }
 
     val j = job

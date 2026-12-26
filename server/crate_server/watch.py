@@ -14,6 +14,7 @@ import urllib.parse
 from collections import Counter
 
 from .library import key, norm
+from .notify import a_few, count
 
 log = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ class Watcher:
         plays = await self.artist_plays()
         artists.sort(key=lambda a: -plays.get(a[0], 0))  # stable: most albums next
         found: list[dict] = []
-        for k, name, rg_ids, count in artists:
+        for k, name, rg_ids, have in artists:
             try:
                 arid = await self.artist_id(k, name, rg_ids)
                 if arid:
@@ -161,8 +162,8 @@ class Watcher:
                         found.append({"artist": rg["artist"], "album": rg["title"], "mbid": rg["id"],
                                       "type": rg["type"], "release_date": rg["date"], "plays": played,
                                       "score": f"{played} plays" if played else None,
-                                      "blurb": f"New from {name}: you have {count} of their "
-                                               f"{'albums' if count != 1 else 'album'}"
+                                      "blurb": f"New from {name}: you have {have} of their "
+                                               f"{'albums' if have != 1 else 'album'}"
                                                + (f" and have played them {played} times in Plex." if played
                                                   else ".")})
                         self.progress["found"] = len(found)
@@ -197,10 +198,8 @@ class Watcher:
         if not self.notifier:
             return
         link = f"crate://picks?week={week}&title={urllib.parse.quote(TITLE)}"
-        n = len(found)
-        names = ", ".join(f"{p['artist']} – {p['album']}" for p in found[:4]) + (f" and {n - 4} more" if n > 4 else "")
         try:
-            await self.notifier.send(f"New from your artists: {n} {'album' if n == 1 else 'albums'}", names,
+            await self.notifier.send(f"New from your artists: {count(len(found), 'album')}", a_few(found, 4),
                                      tags=["sparkles"], click=link, kind="new_picks", extra={"url": link})
         except Exception:
             log.exception("couldn't send the new-release notification")

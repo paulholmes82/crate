@@ -12,6 +12,7 @@ import json
 import time
 
 from .library import norm
+from .musicbrainz import cover_url, credit, full_type
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS artist_pages(mbid TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at REAL NOT NULL);
@@ -20,10 +21,6 @@ CREATE TABLE IF NOT EXISTS watch_artists(
 """
 
 CACHE_S = 86400
-
-
-def _credit(rg: dict) -> str:
-    return "".join(c.get("name", "") + c.get("joinphrase", "") for c in rg.get("artist-credit", []))
 
 
 class Artists:
@@ -72,14 +69,13 @@ class Artists:
         a = await self.mb.artist(mbid, background=background)
         albums = []
         for rg in await self.mb.artist_release_groups(mbid, background=background):
-            secondary = rg.get("secondary-types") or []
             albums.append({
-                "id": rg["id"], "title": rg["title"], "artist": _credit(rg) or a["name"],
+                "id": rg["id"], "title": rg["title"], "artist": credit(rg) or a["name"],
                 "year": (rg.get("first-release-date") or "")[:4] or None,
                 "date": rg.get("first-release-date") or None,
-                "type": " + ".join(filter(None, [rg.get("primary-type")] + secondary)) or None,
-                "studio": not secondary,
-                "cover_url": f"https://coverartarchive.org/release-group/{rg['id']}/front-250",
+                "type": full_type(rg),
+                "studio": not rg.get("secondary-types"),
+                "cover_url": cover_url(rg["id"]),
             })
         albums.sort(key=lambda r: r["date"] or "0000", reverse=True)
         out = {**a, "albums": albums}

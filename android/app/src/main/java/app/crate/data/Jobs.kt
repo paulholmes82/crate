@@ -15,12 +15,9 @@ class Jobs(private val api: Api) {
     val needsYou get() = list.orEmpty().count { it.status == "needs_attention" }
 
     suspend fun refresh() {
-        try {
-            list = api.requests().filter { it.status != "cancelled" }
-            error = null
-        } catch (e: Exception) {
-            error = e.message
-        }
+        attempt { api.requests() }
+            .onSuccess { all -> list = all.filter { it.status != "cancelled" }; error = null }
+            .onFailure { error = it.message }
     }
 
     /** Runs until cancelled, e.g. by the app going to the background. */

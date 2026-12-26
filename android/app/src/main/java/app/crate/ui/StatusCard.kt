@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import app.crate.data.Api
 import app.crate.data.ServerStatus
 import app.crate.data.StatusCheck
+import app.crate.data.attempt
 import kotlinx.coroutines.delay
 
 /** "All working", or the problems: "Soulseek isn't working", "2 things need a look". */
@@ -67,7 +68,7 @@ fun StatusCard(api: Api) {
     var tick by remember { mutableStateOf(0) }
     LaunchedEffect(tick) {
         while (true) {
-            runCatching { api.status() }.onSuccess { st = it; error = null }.onFailure { error = it.message }
+            attempt { api.status() }.onSuccess { st = it; error = null }.onFailure { error = it.message }
             delay(30_000)
         }
     }
