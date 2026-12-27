@@ -38,6 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
 import androidx.compose.ui.unit.dp
 import app.crate.data.Album
 import app.crate.data.Api
@@ -77,6 +80,7 @@ fun ArtistScreen(api: Api, name: String?, id: String?, onAlbum: (Album) -> Unit,
     var show by remember { mutableStateOf(Show.Albums) }
     var confirm by remember { mutableStateOf<List<Album>?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var autoGet by remember(page) { mutableStateOf(page?.autoGet) }
     val requested = remember { mutableStateMapOf<String, Int>() }  // album id -> request, made on this page
     val scope = rememberCoroutineScope()
 
@@ -97,6 +101,13 @@ fun ArtistScreen(api: Api, name: String?, id: String?, onAlbum: (Album) -> Unit,
     fun getOne(a: Album) = scope.launch {
         attempt { api.create(a) }.onSuccess { requested[a.id] = it.id; onMessage("Getting ${a.title}") }
             .onFailure { onMessage(it.message ?: "Couldn't request it") }
+    }
+
+    fun setAuto(p: ArtistPage, on: Boolean) = scope.launch {
+        autoGet = on  // straight away; put back if the server says no
+        attempt { api.setAutoGet(p.id.orEmpty(), p.name, on) }
+            .onSuccess { onMessage(if (on) "Crate will get new albums by ${p.name}" else "New albums by ${p.name} will go to Picks") }
+            .onFailure { autoGet = !on; onMessage(it.message ?: "Couldn't change it") }
     }
 
     Column(modifier.fillMaxSize()) {
@@ -123,6 +134,19 @@ fun ArtistScreen(api: Api, name: String?, id: String?, onAlbum: (Album) -> Unit,
                                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(summary(p.albums), style = MaterialTheme.typography.bodyMedium)
+                            autoGet?.let { on ->
+                                Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) { setAuto(p, it) }
+                                    .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                                        Text("Get new releases", style = MaterialTheme.typography.bodyLarge)
+                                        Text(if (on) "New albums and EPs are requested for you, once a week"
+                                            else "Request new albums and EPs without asking",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(checked = on, onCheckedChange = null)
+                                }
+                            }
                             if (shows.isNotEmpty()) {
                                 Text("Playing near you", style = MaterialTheme.typography.titleSmall,
                                     modifier = Modifier.padding(top = 8.dp))

@@ -58,6 +58,14 @@ searches in step 7.
   few albums" (from your Plex ratings). New releases from your artists come most-played first.
 - **Your library** (Settings → Library): albums only as MP3, missing tracks, and **never played** (fetched over a
   month ago, not played since; a quiet monthly notification too).
+- **In twice** (the same place): albums in your library more than once, such as one from Crate and one from Lidarr, or
+  a deluxe edition beside the original, with the best copy first and which folders they're in. It only lists them:
+  Crate never deletes anything. Two that only share a name are marked as maybe different albums.
+- **Get new releases** (a switch on an artist's page): when the weekly check finds a new album or EP by them, Crate
+  requests it for you instead of putting it in Picks (at most five per artist each time). Ones not out yet wait for
+  release day. It skips albums you said **Not interested** to, and ones Lidarr has or is looking for.
+- **Your week:** a notification on Sunday at 6 pm with what arrived, what needs you, what Crate gave up on or is still
+  looking for, and new picks. A week with no news sends nothing. `CRATE_WEEKLY_SUMMARY=false` turns it off.
 - **Buy on Bandcamp** on album pages and picks. **Search** falls back to Deezer and Apple Music when MusicBrainz is
   busy or doesn't know an album.
 - **Plex:** each album Crate files goes into a "From Crate" collection, labelled with where it came from, and gets
@@ -89,7 +97,7 @@ searches in step 7.
   **Use this**.
 - **Notifications:** instant, through the **ntfy app** (UnifiedPush), with no Google services. Each kind has its
   own channel, so you can mute any of them: **In library**, **Needs you** (with **Use best source**), **Waiting**
-  (not out yet, still looking), **Gave up**, a quiet **Started downloading**, and **New picks**. Tapping one opens
+  (not out yet, still looking), **Gave up**, a quiet **Started downloading**, **New picks** and **Your week**. Tapping one opens
   the request (or, for New picks, the issue).
   Without the ntfy app, the app checks every 15 minutes instead. Settings → Notifications shows which, with **Send
   a test**. Once a phone is registered, Crate stops posting plain-text messages to the ntfy topic, so nothing
@@ -164,6 +172,19 @@ Scoring is in `server/crate_server/matching.py` (`score_folder`). It is pure cod
 cd server
 python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest   # simulates peers that stay queued, stall, lack tracks or send corrupt files
+```
+
+### Backups
+
+Soon after midnight the server writes a complete, checked copy of its database (requests, picks, phones, library
+index) to `data/backups/crate-YYYY-MM-DD.db`, and keeps the newest seven. The Mac's nightly backup jobs copy that
+folder with everything else in `data/`. The status card shows when the last copy was made. To go back to one:
+
+```sh
+cd ~/docker && docker compose stop crate
+mv crate/data/crate.db crate/data/crate.before-restore.db && rm -f crate/data/crate.db-wal crate/data/crate.db-shm
+cp crate/data/backups/crate-2026-12-27.db crate/data/crate.db
+docker compose start crate
 ```
 
 ### Plex and Plexamp (optional)
@@ -258,9 +279,11 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | GET | `/status` | Soulseek, the drives, Plex, the Mac's memory (see `host/README.md`) and Crate's own: ok / warn / bad |
 | GET | `/library/upgrades` | Albums only as MP3/AAC, and albums missing tracks, most played in Plex first |
 | GET | `/library/unplayed` | Albums Crate filed over a month ago that you've never played in Plex |
+| GET | `/library/duplicates` | Albums in the library more than once, the best copy first; `certain: false` when they only share a name |
 | GET | `/artists/tours?name=` | Upcoming shows near you (Ticketmaster), soonest first |
 | POST | `/library/upgrade` | `{path, want: flac\|complete}`: an upgrade request; the old copy goes to `.crate-replaced` |
 | GET | `/artists?name=` | An artist's albums and EPs, marked In library / requested (or `{choose}` if ambiguous) |
+| POST | `/artists/auto` | `{id, name, on}`: request this artist's new releases without asking, or stop |
 | POST | `/artists/choose` | Which artist a name means, remembered |
 | POST | `/requests/many` | Several requests at once (an artist page's Get the gaps) |
 | POST | `/share` | `{text}`: the album a shared Spotify/Apple Music/Bandcamp/Deezer/Tidal/YouTube link is about |
@@ -278,6 +301,7 @@ Actions: http, Get it, http://HOST:8689/add?artist=Hammock&album=Universalis&tok
 | GET | `/plex/webhook` | Whether the webhook is on the Plex account, and when Plex last called |
 | POST | `/plex/webhook/setup` | Add Crate's webhook to the Plex account, keeping the others |
 | GET | `/watch` | The new-release check: last run, how many it found, progress while it runs |
+| GET | `/summary` | What the Sunday summary would say now |
 | POST | `/watch/run` | Check your artists for new releases now |
 
 Send the token as `Authorization: Bearer <token>` or `?token=`.

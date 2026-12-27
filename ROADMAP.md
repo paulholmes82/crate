@@ -290,9 +290,6 @@ The plan:
 
 ## Backlog
 
-- **Back up Crate's database** (`crate.db`: requests, picks, phones, library index) in the nightly backup. Needs
-  Paul's OK, as it changes the backup script.
-- **Auto-get for chosen artists:** new releases from artists you pick are requested without asking.
 - **Album pages when MusicBrainz is busy:** show the cached page rather than an error.
 - **Deezer's capitals:** tidy titles like "KOOL FAITH / LOOSIES II" on album pages.
 
@@ -301,10 +298,6 @@ Added 23 Dec 2026:
 - **Check the whole library's tags.** A one-off pass compares each Crate-filed album's dates and album artist with
   MusicBrainz, and offers to fix the ones that disagree, changing nothing without Paul's OK. New downloads are already
   fixed (the *Sod in Heaven* "2025" problem, 407c31c).
-- **Duplicates in the library:** the same album filed twice (e.g. "Album" and "Album (Deluxe Edition)", or one from
-  Crate and one from Lidarr), listed so you can choose which to keep.
-- **A weekly summary:** one notification on Sunday with what arrived, what's still being looked for, what gave up,
-  and new picks, instead of several separate pushes.
 - **Play on…:** move what's playing to another Plex player (the queue and the position), from the widget or the app.
   Plexamp on a phone only shows up as a player while it's open with remote control allowed.
 - **Tidy slskd's leftovers:** part-downloaded folders from sources Crate gave up on are cleared out after a week.

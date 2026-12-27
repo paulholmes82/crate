@@ -10,6 +10,7 @@
       - "8689:8689"
     env_file: ./crate/.env
     environment:
+      - TZ=Europe/London # when it's midnight (backups) and Sunday evening (Your week)
       - CRATE_SLSKD_URL=http://slskd:5030
       - CRATE_SLSKD_API_KEY=${SLSKD_API_KEY}
     volumes:

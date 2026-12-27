@@ -158,6 +158,12 @@ class Picks:
                 names.add(k)
         return ids, names
 
+    def is_hidden(self, rg_mbid: str | None, name_key: str | None) -> bool:
+        """Whether you said "Not interested" to this album in any issue."""
+        from .library import key
+        return any((rg_mbid and r[0] == rg_mbid) or (name_key and key(r[1], r[2]) == name_key)
+                   for r in self.c.execute("SELECT rg_mbid, artist, album FROM picks WHERE hidden=1"))
+
     async def match_missing(self, mb, catalogs=None) -> int:
         """Finds MusicBrainz release groups for picks sent without one. A pick MusicBrainz doesn't have is looked
         for on Deezer / Apple Music (for its cover and tracklist), and tried on MusicBrainz again every few days

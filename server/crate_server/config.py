@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     watch_every_days: float = 7
     watch_types: str = "album,ep"
 
+    # One notification on Sunday at 6 pm: what arrived, what needs you and new picks
+    weekly_summary: bool = True
+
     # Plex (optional): scan each album as soon as it's filed, and offer "Play in Plexamp". Make a token for Crate
     # yourself (see the README). plex_music_dir is the library folder as Plex sees it (Crate sees it as import_dir).
     # plexamp_link: the link the app opens, with {machine}, {key}, {guid}, {guid_id} or {guid_q}; empty = Plex web.

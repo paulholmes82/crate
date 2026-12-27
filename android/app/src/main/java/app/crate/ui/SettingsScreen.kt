@@ -43,6 +43,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import app.crate.BuildConfig
 import app.crate.data.Api
+import app.crate.data.AutoArtist
 import app.crate.data.LibraryStatus
 import app.crate.data.PlexWebhook
 import app.crate.data.WatchStatus
@@ -178,7 +179,7 @@ private fun NotificationsCard(api: Api) {
         if (delivery != Delivery.Instant && problem.isNotBlank()) {
             Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text("Each kind (In library, Needs you, Waiting, Gave up, Started downloading, New picks) can be turned on or off " +
+        Text("Each kind (In library, Needs you, Waiting, Gave up, Started downloading, New picks, Your week) can be turned on or off " +
             "on its own in Android's settings.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -238,7 +239,7 @@ private fun LibraryCard(api: Api, onUpgrades: () -> Unit) {
                 attempt { st = api.rescanLibrary(); tick++ }.onFailure { error = it.message }
             }
         }) { Text("Rescan now") }
-        OutlinedButton(onClick = onUpgrades) { Text("MP3s, missing tracks, never played") }
+        OutlinedButton(onClick = onUpgrades) { Text("MP3s, gaps, duplicates, never played") }
     }
 }
 
@@ -298,6 +299,8 @@ private fun NewReleasesCard(api: Api) {
         Text("Once a week Crate looks up every artist in your library on MusicBrainz. Albums and EPs out in the " +
             "last six weeks or due in the next six months go into Picks as From your artists.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (s?.enabled == true) Text(autoGetLine(s.autoArtists), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         s?.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         OutlinedButton(enabled = s != null && s.enabled && !s.running, onClick = {
             scope.launch {
@@ -306,6 +309,11 @@ private fun NewReleasesCard(api: Api) {
         }) { Text("Check now") }
     }
 }
+
+/** Whose new releases are requested without asking, or how to choose some. */
+internal fun autoGetLine(artists: List<AutoArtist>): String =
+    if (artists.isEmpty()) "To have an artist's new releases requested for you, open their page and turn on Get new releases."
+    else "Requested without asking: " + artists.joinToString(", ") { it.name } + "."
 
 internal fun newReleasesLine(s: WatchStatus?, error: String? = null): String = when {
     s == null -> error ?: "Checking…"

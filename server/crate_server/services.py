@@ -8,6 +8,7 @@ import logging
 from . import db as D
 from .albums import Albums
 from .artists import Artists
+from .backup import Backups
 from .catalog import Catalogs
 from .config import Settings
 from .extras import Lidarr, Tours
@@ -22,6 +23,7 @@ from .share import Share
 from .slskd import Slskd
 from .status import Status
 from .suggest import Suggester
+from .summary import Summary
 from .upgrades import Upgrades
 from .verify import Verifier
 from .watch import Watcher
@@ -56,8 +58,10 @@ def attach_services(worker: Worker, s: Settings) -> None:
         worker.tours = Tours(worker.db, s.ticketmaster_api_key, s.tour_places)
     if worker.lyrics is None and s.lyrics:
         worker.lyrics = Lyrics()
+    if worker.backups is None:
+        worker.backups = Backups(s.db_path)
     if worker.status is None:
-        worker.status = Status(s, worker.slskd, worker.plex, lidarr=worker.lidarr)
+        worker.status = Status(s, worker.slskd, worker.plex, lidarr=worker.lidarr, backups=worker.backups)
     if worker.upgrades is None:
         worker.upgrades = Upgrades(worker.db, worker.mb, worker.library, worker.plex, notifier=worker.notifier)
     if worker.share is None:
@@ -68,7 +72,10 @@ def attach_services(worker: Worker, s: Settings) -> None:
         worker.albums = Albums(worker.db, worker.mb, worker.catalogs)
     if worker.watcher is None:
         worker.watcher = Watcher(worker.db, worker.mb, worker.library, worker.picks, worker.db, worker.notifier,
-                                 every_days=s.watch_every_days, types=s.watch_types, plex=worker.plex)
+                                 every_days=s.watch_every_days, types=s.watch_types, plex=worker.plex,
+                                 lidarr=worker.lidarr)
+    if worker.summary is None:
+        worker.summary = Summary(worker.db, worker.picks, worker.notifier)
     if worker.suggester is None:
         worker.suggester = Suggester(worker.db, worker.mb, worker.library, worker.picks, worker.db,
                                      worker.notifier, worker.plex, worker.artists)
@@ -81,7 +88,9 @@ def background_loops(worker: Worker, s: Settings, start_worker: bool) -> list:
         loops.append(worker.picks.run_forever(worker.mb, worker.catalogs))
     if not start_worker:
         return loops
-    loops += [worker.run_forever(), worker.library.run_forever()]
+    loops += [worker.run_forever(), worker.library.run_forever(), worker.backups.run_forever()]
+    if s.weekly_summary:
+        loops.append(worker.summary.run_forever())
     if s.watch_enabled:
         loops.append(worker.watcher.run_forever())
     if worker.mb is not None:

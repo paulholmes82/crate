@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from ..worker import Worker
 from .common import W, auth, mark, or_unavailable
@@ -23,6 +23,12 @@ class ArtistChoice(BaseModel):
     name: str          # the name the app looked up
     id: str            # the MusicBrainz artist it means
     artist_name: str = ""
+
+
+class AutoGet(BaseModel):
+    id: str = Field(min_length=1)    # the MusicBrainz artist
+    name: str = Field(min_length=1)
+    on: bool
 
 
 @router.get("/search")
@@ -62,7 +68,7 @@ async def album_page(w: Worker, id_: str) -> dict:
 
 
 @router.get("/artists")
-async def artist_page(name: str = "", id: str = "", w: Worker = Depends(W)):
+async def artist_page(request: Request, name: str = "", id: str = "", w: Worker = Depends(W)):
     """An artist's albums and EPs, newest first, marked In library / requested. By MusicBrainz id, or by name:
     if the name could be several artists, {"choose": [...]} lists them (POST /artists/choose remembers one)."""
     name, id = name.strip(), id.strip()
@@ -75,7 +81,10 @@ async def artist_page(name: str = "", id: str = "", w: Worker = Depends(W)):
                 return {"choose": choose, "name": name}
         page = await w.artists.page(id)
     albums = mark(w, [dict(a) for a in page["albums"]])
+    # auto_get: null when the weekly check is off, as it would do nothing
+    watching = request.app.state.settings.watch_enabled
     return {**page, "albums": albums, "tours": bool(w.tours),
+            "auto_get": w.watcher.is_auto(page["id"]) if watching else None,
             "in_library": sum(1 for a in albums if a["in_library"]),
             "gaps": sum(1 for a in albums if a["studio"] and a.get("type", "").startswith("Album")
                         and not a["in_library"] and not a["request_id"])}
@@ -106,6 +115,13 @@ async def artist_tours(name: str, w: Worker = Depends(W)):
         return {"enabled": False, "shows": []}
     with or_unavailable("Couldn't reach Ticketmaster. Try again later."):
         return {"enabled": True, "shows": await w.tours.for_artist(name.strip())}
+
+
+@router.post("/artists/auto")
+def artist_auto(a: AutoGet, w: Worker = Depends(W)):
+    """Auto-get: request this artist's new albums and EPs without asking, or stop (on=false)."""
+    w.watcher.set_auto(a.id, a.name.strip(), a.on)
+    return {"id": a.id, "on": a.on}
 
 
 @router.post("/artists/choose")

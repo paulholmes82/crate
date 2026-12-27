@@ -52,6 +52,8 @@ enum class Channel(val id: String, val label: String, val description: String, v
         NotificationManager.IMPORTANCE_DEFAULT),
     Library("library", "Never played", "Once a month: albums Crate fetched that you haven't played",
         NotificationManager.IMPORTANCE_LOW),
+    Weekly("weekly", "Your week", "On Sundays: what arrived, what needs you and new picks",
+        NotificationManager.IMPORTANCE_DEFAULT),
     Other("other", "Other", "Tests and anything else", NotificationManager.IMPORTANCE_DEFAULT);
 
     companion object {
@@ -64,6 +66,7 @@ enum class Channel(val id: String, val label: String, val description: String, v
             "new_picks" -> NewPicks
             "plex_check" -> PlexCheck
             "unplayed" -> Library
+            "weekly" -> Weekly
             else -> Other
         }
     }

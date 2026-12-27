@@ -3,6 +3,8 @@
 Once a week, for every artist in the library: find them on MusicBrainz (once, then remembered), then ask for their
 albums and EPs first released from a few weeks ago to a few months ahead. Anything you don't have, haven't asked for,
 and haven't been shown before goes into Picks as a "From your artists" issue, with a notification.
+
+Auto-get: for artists you've switched it on for, what the check finds is requested straight away instead.
 """
 
 from __future__ import annotations
@@ -25,11 +27,14 @@ CREATE TABLE IF NOT EXISTS watch_artists(
   name TEXT NOT NULL,
   mbid TEXT,                      -- NULL: couldn't tell which MusicBrainz artist this is
   checked_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS auto_artists(   -- new releases from these are requested without asking
+  mbid TEXT PRIMARY KEY, name TEXT NOT NULL, added_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings_kv(k TEXT PRIMARY KEY, v TEXT);
 """
 SKIP = {norm(n) for n in ("Various Artists", "Various", "VA", "Soundtrack", "Unknown Artist", "Unknown",
                           "Original Soundtrack")}
 RETRY_UNKNOWN_DAYS = 30
+AUTO_MAX = 5  # albums requested per artist in one check; any more go into Picks for you to choose from
 
 
 def _day(t: float) -> str:
@@ -38,7 +43,9 @@ def _day(t: float) -> str:
 
 class Watcher:
     def __init__(self, db, mb, library, picks, jobs_db, notifier, *, every_days: float = 7, types: str = "album,ep",
-                 back_days: int = 42, ahead_days: int = 183, pause_s: float = 2.0, clock=time.time, plex=None):
+                 back_days: int = 42, ahead_days: int = 183, pause_s: float = 2.0, clock=time.time, plex=None,
+                 lidarr=None):
+        self.lidarr = lidarr  # auto-get leaves alone what Lidarr has or is after
         self.plex = plex  # 0.10: new releases from the artists you play most come first
         self.c = db.c
         self.c.executescript(SCHEMA)
@@ -66,6 +73,25 @@ class Watcher:
         last = self._get("watch_last_run")
         return not last or self.clock() - float(last) >= self.every_days * 86400
 
+    # ------------------------------------------------------------ auto-get
+    def auto_artists(self) -> list[dict]:
+        return [dict(r) for r in self.c.execute("SELECT mbid AS id, name FROM auto_artists ORDER BY name COLLATE NOCASE")]
+
+    def is_auto(self, mbid: str) -> bool:
+        return bool(self.c.execute("SELECT 1 FROM auto_artists WHERE mbid=?", (mbid,)).fetchone())
+
+    def set_auto(self, mbid: str, name: str, on: bool) -> None:
+        if on:
+            self.c.execute("INSERT INTO auto_artists(mbid, name, added_at) VALUES(?,?,?) "
+                           "ON CONFLICT(mbid) DO UPDATE SET name=excluded.name", (mbid, name, self.clock()))
+        else:
+            self.c.execute("DELETE FROM auto_artists WHERE mbid=?", (mbid,))
+
+    def _request(self, rg: dict) -> None:
+        jid = self.jobs_db.create_job(rg["artist"], rg["title"], rg["id"])
+        self.jobs_db.update_job(jid, origin="new release")
+        self.jobs_db.log(jid, "requested by auto-get: a new release from an artist you've switched it on for")
+
     # ------------------------------------------------------------ running
     async def run_forever(self, check_every: float = 3600) -> None:
         await asyncio.sleep(60)  # let the server settle (and a first library scan start) before the first check
@@ -84,15 +110,17 @@ class Watcher:
     async def run(self) -> list[dict]:
         self.progress = {"running": True, "artists": 0, "checked": 0, "found": 0, "error": None}
         try:
-            found = await self._run()
+            found, got = await self._run()
             now = self.clock()
             self._set("watch_last_run", str(now))
-            self._set("watch_last_found", str(len(found)))
+            self._set("watch_last_found", str(len(found) + len(got)))
+            week = _day(now)
             if found:
-                week = _day(now)
                 self.picks.append(week, found, TITLE)
-                await self._notify(week, found)
-            log.info("new releases: %s found from %s artists", len(found), self.progress["artists"])
+            if found or got:
+                await self._notify(week, found, got)
+            log.info("new releases: %s found and %s requested from %s artists", len(found), len(got),
+                     self.progress["artists"])
             return found
         except Exception as e:
             log.exception("new-release check failed")
@@ -132,7 +160,8 @@ class Watcher:
                        (k, name, found["id"] if found else None, self.clock()))
         return found["id"] if found else None
 
-    async def _run(self) -> list[dict]:
+    async def _run(self) -> tuple[list[dict], list[dict]]:
+        """(new releases for Picks, the ones auto-get requested)."""
         now = self.clock()
         date_from, date_to = _day(now - self.back_days * 86400), _day(now + self.ahead_days * 86400)
         artists = self.artists()
@@ -144,17 +173,39 @@ class Watcher:
         plays = await self.artist_plays()
         artists.sort(key=lambda a: -plays.get(a[0], 0))  # stable: most albums next
         found: list[dict] = []
-        for k, name, rg_ids, have in artists:
+        got: list[dict] = []
+        # Auto-get artists with nothing in the library yet are checked too, last.
+        auto = {a["id"]: a["name"] for a in self.auto_artists()}
+        checked: set[str] = set()
+        todo = [(*a, None) for a in artists] + [(norm(name), name, [], 0, id_) for id_, name in auto.items()]
+        for k, name, rg_ids, have, known_id in todo:
+            if known_id and known_id in checked:
+                continue  # it was in the library after all
             try:
-                arid = await self.artist_id(k, name, rg_ids)
+                arid = known_id or await self.artist_id(k, name, rg_ids)
+                requested = 0
                 if arid:
+                    checked.add(arid)
                     for rg in await self.mb.new_release_groups(arid, date_from, date_to):
                         if (rg["type"] or "").lower() not in self.types:
                             continue
                         nk = key(rg["artist"], rg["title"])
-                        if rg["id"] in seen_ids or nk in seen_names or rg["id"] in asked_ids or nk in asked_names:
+                        if rg["id"] in asked_ids or nk in asked_names:
                             continue
                         if self.library and self.library.match(rg["id"], rg["artist"], rg["title"]):
+                            continue
+                        # One already in Picks still counts for auto-get: it may be from before you switched it on.
+                        # One you said "Not interested" to doesn't.
+                        if (arid in auto and requested < AUTO_MAX and not self.picks.is_hidden(rg["id"], nk)
+                                and not (self.lidarr and self.lidarr.state(rg["id"]))):
+                            self._request(rg)
+                            requested += 1
+                            asked_ids.add(rg["id"])
+                            asked_names.add(nk)
+                            got.append({"artist": rg["artist"], "album": rg["title"], "release_date": rg["date"]})
+                            self.progress["found"] = len(found) + len(got)
+                            continue
+                        if rg["id"] in seen_ids or nk in seen_names:
                             continue
                         seen_ids.add(rg["id"])
                         seen_names.add(nk)
@@ -166,17 +217,18 @@ class Watcher:
                                                f"{'albums' if have != 1 else 'album'}"
                                                + (f" and have played them {played} times in Plex." if played
                                                   else ".")})
-                        self.progress["found"] = len(found)
+                        self.progress["found"] = len(found) + len(got)
             except Exception as e:  # MusicBrainz hiccup on one artist: carry on with the rest, after a breather
                 log.warning("new-release check for %s failed: %s", name, e)
                 if self.pause_s:
                     await asyncio.sleep(30)
-            self.progress["checked"] += 1
+            if known_id is None:
+                self.progress["checked"] += 1
             if self.pause_s:
                 await asyncio.sleep(self.pause_s)  # leave MusicBrainz room for searches from the app
         found.sort(key=lambda p: p["release_date"] or "", reverse=True)
         found.sort(key=lambda p: -p["plays"])  # the artists you play most first, newest first within each
-        return found
+        return found, got
 
     async def artist_plays(self) -> dict[str, int]:
         """Plays in Plex per artist (normalised name); empty without Plex, or if Plex can't be reached."""
@@ -194,12 +246,14 @@ class Watcher:
                 out[k] = out.get(k, 0) + s["plays"]
         return out
 
-    async def _notify(self, week: str, found: list[dict]) -> None:
+    async def _notify(self, week: str, found: list[dict], got: list[dict]) -> None:
         if not self.notifier:
             return
-        link = f"crate://picks?week={week}&title={urllib.parse.quote(TITLE)}"
+        # Straight to Picks when there's something to choose, else to what's being fetched.
+        link = f"crate://picks?week={week}&title={urllib.parse.quote(TITLE)}" if found else "crate://requests"
+        lines = ([f"Getting: {a_few(got, 3)}"] if got else []) + ([a_few(found, 4)] if found else [])
         try:
-            await self.notifier.send(f"New from your artists: {count(len(found), 'album')}", a_few(found, 4),
+            await self.notifier.send(f"New from your artists: {count(len(found) + len(got), 'album')}", "\n".join(lines),
                                      tags=["sparkles"], click=link, kind="new_picks", extra={"url": link})
         except Exception:
             log.exception("couldn't send the new-release notification")

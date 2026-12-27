@@ -114,4 +114,26 @@ class UpgradesTest {
         }
         onNode(glanceHasText("↑ Get the FLAC")).assertExists()
     }
+
+    @Test
+    fun theInTwiceTabListsEveryCopyAndSaysWhenItIsOnlyAMaybe() {
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = when (request.requestUrl!!.encodedPath) {
+                "/library/duplicates" -> MockResponse().setBody("""{"albums":[
+                    {"artist":"Hammock","album":"Mysterium","certain":true,"plays":9,"copies":[
+                      {"path":"/music/a","folder":"Hammock/Mysterium (Deluxe)","album":"Mysterium","tracks":14,"fmt":"flac"},
+                      {"path":"/music/b","folder":"Hammock/Mysterium (2017)","album":"Mysterium","tracks":11,"fmt":"mp3"}]},
+                    {"artist":"Peter Gabriel","album":"Peter Gabriel","certain":false,"copies":[
+                      {"path":"/music/c","folder":"Peter Gabriel/Car","tracks":9,"fmt":"flac"},
+                      {"path":"/music/d","folder":"Peter Gabriel/Scratch","tracks":1,"fmt":"flac"}]}]}""")
+                else -> MockResponse().setBody("""{"lossy":[],"incomplete":[],"checked":0,"to_check":0,"unread":0}""")
+            }
+        }
+        rule.setContent { CrateTheme { UpgradesScreen(api(), onOpenRequest = {}, onMessage = {}, show = "duplicates") } }
+        rule.waitUntil(5000) { rule.onAllNodes(hasText("In twice (2)")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Hammock/Mysterium (Deluxe)\nFLAC · 14 tracks").assertIsDisplayed()
+        rule.onNodeWithText("Hammock/Mysterium (2017)\nMP3 · 11 tracks").assertIsDisplayed()
+        rule.onNodeWithText("Same name, but could be different albums").assertIsDisplayed()
+        rule.onNodeWithText("Peter Gabriel/Scratch\nFLAC · 1 track").assertIsDisplayed()
+    }
 }

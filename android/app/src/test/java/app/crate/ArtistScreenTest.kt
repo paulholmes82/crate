@@ -3,7 +3,10 @@ package app.crate
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -152,5 +155,40 @@ class ArtistScreenTest {
         assertEquals("Sun 10 Jan 2027 · O2 Institute, Birmingham", app.crate.data.showLine(s, thisYear = 2026))
         assertEquals("Lidarr has this", app.crate.data.lidarrNote("has"))
         assertEquals(null, app.crate.data.lidarrNote(null))
+    }
+
+    @Test
+    fun getNewReleasesIsASwitchThatGoesBackIfTheServerRefuses() {
+        server.enqueue(MockResponse().setBody("""{"id":"hm","name":"Hammock","albums":[],"auto_get":false}"""))
+        server.enqueue(MockResponse().setBody("""{"id":"hm","on":true}"""))
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"detail":"Broken"}"""))
+        val said = mutableListOf<String>()
+        rule.setContent { CrateTheme {
+            ArtistScreen(api(), "Hammock", null, onAlbum = {}, onMessage = { said += it }, onBack = {})
+        } }
+        waitFor("Get new releases")
+        rule.onNode(isToggleable()).assertIsOff().performClick()
+        rule.waitUntil(5000) { said.size == 1 }
+        rule.onNode(isToggleable()).assertIsOn()
+        server.takeRequest(1, TimeUnit.SECONDS)
+        val sent = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("/artists/auto", sent.requestUrl!!.encodedPath)
+        assertEquals("""{"id":"hm","name":"Hammock","on":true}""", sent.body.readUtf8())
+        rule.onNode(isToggleable()).performClick()
+        rule.waitUntil(5000) { said.size == 2 }
+        rule.onNode(isToggleable()).assertIsOn()
+        assertEquals(listOf("Crate will get new albums by Hammock", "Broken"), said)
+    }
+
+    @Test
+    fun anOlderServerShowsNoSwitch() {
+        server.enqueue(MockResponse().setBody(page))
+        rule.setContent { CrateTheme {
+            ArtistScreen(api(), "Hammock", null, onAlbum = {}, onMessage = {}, onBack = {})
+        } }
+        waitFor("Raising Your Voice")
+        assertTrue(rule.onAllNodes(isToggleable()).fetchSemanticsNodes().isEmpty())
+        assertEquals("Requested without asking: Hammock, Low.",
+            app.crate.ui.autoGetLine(listOf(app.crate.data.AutoArtist("a", "Hammock"), app.crate.data.AutoArtist("b", "Low"))))
     }
 }

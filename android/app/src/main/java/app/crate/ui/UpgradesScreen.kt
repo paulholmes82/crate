@@ -35,7 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.crate.data.AlbumCopy
 import app.crate.data.Api
+import app.crate.data.Duplicates
 import app.crate.data.LibraryUpgrades
 import app.crate.data.UnplayedAlbum
 import app.crate.data.Unplayed
@@ -50,7 +52,11 @@ internal fun upgradeDetail(a: UpgradeItem, gaps: Boolean): String = listOfNotNul
     when (a.plays) { 0 -> null; 1 -> "played once"; else -> "played ${a.plays} times" },
 ).joinToString(" · ")
 
-private enum class Tab { Mp3, Gaps, Unplayed }
+private enum class Tab { Mp3, Gaps, Duplicates, Unplayed }
+
+/** "FLAC · 14 tracks". */
+internal fun copyDetail(c: AlbumCopy): String = listOfNotNull(c.fmt?.uppercase(),
+    c.tracks?.let { if (it == 1) "1 track" else "$it tracks" }).joinToString(" · ")
 
 /** "Fetched 3 months ago · from Picks". */
 internal fun unplayedDetail(a: UnplayedAlbum): String = listOfNotNull(
@@ -68,8 +74,9 @@ internal fun checkingLine(u: LibraryUpgrades): String? = when {
 }
 
 /**
- * Albums you only have as MP3, and albums missing tracks, most played in Plex first, each with a Get button. An
- * upgrade is an ordinary request; when it's filed, the old copy is moved to .crate-replaced in the library.
+ * The library's lists: albums only as MP3 and albums missing tracks (most played in Plex first, each with a Get
+ * button), albums in the library twice, and ones never played. An upgrade is an ordinary request; when it's filed,
+ * the old copy is moved to .crate-replaced in the library.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,12 +85,18 @@ fun UpgradesScreen(api: Api, onOpenRequest: (Int) -> Unit, onMessage: (String) -
     var data by remember { mutableStateOf<LibraryUpgrades?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var load by remember { mutableStateOf(0) }
-    var tab by remember { mutableStateOf(when (show) { "gaps" -> Tab.Gaps; "unplayed" -> Tab.Unplayed; else -> Tab.Mp3 }) }
+    var tab by remember { mutableStateOf(when (show) { "gaps" -> Tab.Gaps; "unplayed" -> Tab.Unplayed; "duplicates" -> Tab.Duplicates; else -> Tab.Mp3 }) }
     val gaps = tab == Tab.Gaps
     var unplayed by remember { mutableStateOf<Unplayed?>(null) }
     LaunchedEffect(tab == Tab.Unplayed, load) {
         if (tab == Tab.Unplayed) attempt { api.unplayed() }.onSuccess { unplayed = it }
             .onFailure { onMessage(it.message ?: "Couldn't load the never-played list") }
+    }
+    var duplicates by remember { mutableStateOf<Duplicates?>(null) }
+    var duplicatesError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(tab == Tab.Duplicates, load) {
+        if (tab == Tab.Duplicates) attempt { api.duplicates() }.onSuccess { duplicates = it; duplicatesError = null }
+            .onFailure { duplicatesError = it.message ?: "Couldn't load the duplicates" }
     }
     val asked = remember { mutableStateMapOf<String, Int>() }
     val scope = rememberCoroutineScope()
@@ -98,22 +111,53 @@ fun UpgradesScreen(api: Api, onOpenRequest: (Int) -> Unit, onMessage: (String) -
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = tab == Tab.Mp3, onClick = { tab = Tab.Mp3 }, label = { Text("Only as MP3 (${u.lossy.size})") })
                         FilterChip(selected = gaps, onClick = { tab = Tab.Gaps }, label = { Text("Missing tracks (${u.incomplete.size})") })
+                        FilterChip(selected = tab == Tab.Duplicates, onClick = { tab = Tab.Duplicates },
+                            label = { Text(duplicates?.let { "In twice (${it.albums.size})" } ?: "In twice") })
                         FilterChip(selected = tab == Tab.Unplayed, onClick = { tab = Tab.Unplayed },
                             label = { Text(unplayed?.let { "Never played (${it.albums.size})" } ?: "Never played") })
                     }
-                    if (tab == Tab.Unplayed) Text("Albums Crate fetched over a month ago that you haven't played in " +
+                    if (tab == Tab.Duplicates) Text("Albums in your library more than once, with the best copy first. " +
+                        "Crate never deletes anything: these are the folders to look at on the music drive.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else if (tab == Tab.Unplayed) Text("Albums Crate fetched over a month ago that you haven't played in " +
                         "Plex since, oldest first, to help you prune. Crate never deletes anything.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else Text(if (gaps) "Albums with fewer tracks than any release of them on MusicBrainz. Get the rest " +
                         "fetches the whole album again, in FLAC if yours is FLAC."
                     else "Get the FLAC asks for a FLAC copy only. Albums you play most in Plex come first.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (tab != Tab.Unplayed) Text("When the new copy is filed, the old one is moved to .crate-replaced in the library, not deleted.",
+                    if (tab == Tab.Mp3 || gaps) Text("When the new copy is filed, the old one is moved to .crate-replaced in the library, not deleted.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (gaps) checkingLine(u)?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
+            }
+            if (tab == Tab.Duplicates) {
+                val d = duplicates
+                when {
+                    d == null && duplicatesError != null -> item { Text(duplicatesError.orEmpty(), Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.error) }
+                    d == null -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                    d.albums.isEmpty() -> item { Text("Nothing is in your library twice.", Modifier.padding(16.dp)) }
+                    else -> items(d.albums, key = { "d${it.copies.firstOrNull()?.path}" }) { a ->
+                        ListItem(
+                            headlineContent = { Text(a.album, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(a.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (!a.certain) Text("Same name, but could be different albums",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                    a.copies.forEach { c ->
+                                        Text("${c.folder}\n${copyDetail(c)}", style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                return@LazyColumn
             }
             if (tab == Tab.Unplayed) {
                 val un = unplayed

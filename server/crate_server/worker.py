@@ -71,6 +71,7 @@ class Worker:
         self.tours = None                     # extras.Tours: tour dates for artist pages (0.11)
         # The rest of the API's parts, also set by services.attach_services
         self.upgrades = self.share = self.artists = self.albums = self.watcher = self.suggester = None
+        self.backups = self.summary = None
         self._requeued: set[int] = set()      # downloads asked for again after this outage (once each)
 
     # ------------------------------------------------------------------ loop

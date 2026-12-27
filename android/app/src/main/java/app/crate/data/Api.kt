@@ -129,6 +129,8 @@ data class ArtistPage(
     val choose: List<ArtistOption>? = null,
     /** Whether the server can look up tour dates (it has a Ticketmaster key). */
     val tours: Boolean = false,
+    /** Whether their new albums are requested without asking; null when the server can't (older, or the check is off). */
+    @SerialName("auto_get") val autoGet: Boolean? = null,
 )
 
 @Serializable
@@ -136,6 +138,10 @@ data class ArtistOption(val id: String, val name: String, val disambiguation: St
 
 @Serializable
 data class ArtistChoice(val name: String, val id: String, @SerialName("artist_name") val artistName: String)
+
+/** An artist whose new albums are requested without asking. */
+@Serializable
+data class AutoArtist(val id: String, val name: String)
 
 @Serializable
 data class ManyRequests(val requests: List<NewRequest>)
@@ -209,6 +215,23 @@ data class UnplayedAlbum(
     val origin: String? = null,
     @SerialName("filed_at") val filedAt: Double,
 )
+
+/** GET /library/duplicates: albums in the library more than once, the best copy of each first. */
+@Serializable
+data class Duplicates(val albums: List<DuplicateAlbum> = emptyList())
+
+@Serializable
+data class DuplicateAlbum(
+    val artist: String,
+    val album: String,
+    /** False when they only share a name, and could be different albums. */
+    val certain: Boolean = true,
+    val plays: Int = 0,
+    val copies: List<AlbumCopy> = emptyList(),
+)
+
+@Serializable
+data class AlbumCopy(val path: String, val folder: String, val tracks: Int? = null, val fmt: String? = null)
 
 /** The issue a pick is in, as a request origin: the server labels the album in Plex with it. */
 fun pickOrigin(title: String?): String = when (title) {
@@ -355,6 +378,8 @@ data class WatchStatus(
     val error: String? = null,
     @SerialName("last_run_at") val lastRunAt: Double? = null,
     @SerialName("last_found") val lastFound: Int = 0,
+    /** Artists on auto-get. */
+    @SerialName("auto_artists") val autoArtists: List<AutoArtist> = emptyList(),
 )
 
 @Serializable
@@ -695,6 +720,7 @@ class Api(private val prefs: Prefs) {
     })
     suspend fun create(album: Album, origin: String? = null): Job =
         post("requests", json.encodeToString(NewRequest(album.id.ifBlank { null }, album.artist, album.title, origin)))
+    suspend fun duplicates(): Duplicates = get("library/duplicates")
     suspend fun unplayed(): Unplayed = get("library/unplayed")
     suspend fun createByMbid(mbid: String): Job = post("requests", json.encodeToString(NewRequest(mbid)))
     suspend fun status(): ServerStatus = get("status")
@@ -709,6 +735,13 @@ class Api(private val prefs: Prefs) {
     suspend fun tours(name: String): Tours = get("artists/tours", mapOf("name" to name))
     suspend fun chooseArtist(name: String, option: ArtistOption) {
         post<kotlinx.serialization.json.JsonObject>("artists/choose", json.encodeToString(ArtistChoice(name, option.id, option.name)))
+    }
+    /** Auto-get: request this artist's new albums and EPs without asking, or stop. */
+    suspend fun setAutoGet(id: String, name: String, on: Boolean) {
+        post<kotlinx.serialization.json.JsonObject>("artists/auto",
+            json.encodeToString(kotlinx.serialization.json.buildJsonObject {
+                put("id", JsonPrimitive(id)); put("name", JsonPrimitive(name)); put("on", JsonPrimitive(on))
+            }))
     }
     suspend fun retry(id: Int): Job = post("requests/$id/retry")
     suspend fun pick(id: Int, candidate: Int): Job = post("requests/$id/candidates/$candidate/pick")

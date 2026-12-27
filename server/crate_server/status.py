@@ -48,9 +48,10 @@ def _own_rss_mb() -> float | None:
 
 
 class Status:
-    def __init__(self, settings, slskd=None, plex=None, clock=time.time, lidarr=None):
+    def __init__(self, settings, slskd=None, plex=None, clock=time.time, lidarr=None, backups=None):
         self.s, self.slskd, self.plex, self.clock = settings, slskd, plex, clock
         self.lidarr = lidarr
+        self.backups = backups
         self.path = Path(getattr(settings, "host_stats_path", "") or "/data/host-stats.json")
         self._held_logged = False
 
@@ -157,6 +158,15 @@ class Status:
         wanted = sum(1 for v in l.albums.values() if v == "wanted")
         return _check("Lidarr", "ok", f"{len(l.albums):,} albums known, {wanted:,} it's looking for")
 
+    def _backup_check(self) -> dict:
+        b = self.backups.status()
+        if b["error"]:
+            return _check("Nightly backup", "warn", f"The last one failed: {b['error']}")
+        if not b["last"]:
+            return _check("Nightly backup", "unknown", "No copy yet")
+        age = self.clock() - time.mktime(time.strptime(b["last"], "%Y-%m-%d"))
+        return _check("Nightly backup", "ok" if age < 2 * 86400 else "warn", f"Last copy {b['last']}, {b['count']} kept")
+
     def _crate_check(self, h: dict | None) -> dict:
         own = ((h or {}).get("containers") or {})
         crate, slskd = own.get("crate"), own.get("slskd")
@@ -183,6 +193,8 @@ class Status:
         checks = [soulseek, music, downloads, plex, self._mac_check(h), self._crate_check(h)]
         if self.lidarr and self.lidarr.enabled:
             checks.insert(4, self._lidarr_check())
+        if self.backups and self.backups.enabled:
+            checks.append(self._backup_check())
         levels = {c["level"] for c in checks}
         overall = "bad" if "bad" in levels else "warn" if "warn" in levels else "ok"
         mac = None

@@ -117,7 +117,7 @@ class NotificationsTest {
     fun everyKindHasAChannel_andChannelsAreCreated() {
         Notify.ensureChannels(app)
         val ids = nm.notificationChannels.map { it.id }.toSet()
-        assertEquals(setOf("in_library", "needs_you", "waiting", "gave_up", "downloading", "new_picks", "plex_check", "library", "other"), ids)
+        assertEquals(setOf("in_library", "needs_you", "waiting", "gave_up", "downloading", "new_picks", "plex_check", "library", "weekly", "other"), ids)
         assertEquals(NotificationManager.IMPORTANCE_MIN, nm.getNotificationChannel("downloading").importance)
     }
 
@@ -219,5 +219,14 @@ class NotificationsTest {
         server.enqueue(MockResponse().setBody(list))
         TestListenableWorkerBuilder<CheckWorker>(app as Context).build().doWork()
         assertTrue(shadowOf(nm).activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun theSundaySummaryHasItsOwnChannelAndOpensTheRequests() {
+        pushFromServer("""{"v":1,"kind":"weekly","title":"Your week: 2 new albums",
+            "body":"Arrived: Hammock – Mysterium.\nNeeds you: Low – HEY WHAT.","url":"crate://requests"}""")
+        val n = posted().single().second
+        assertEquals("weekly", n.channelId)
+        assertEquals("crate://requests", shadowOf(n.contentIntent).savedIntent.dataString)
     }
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from .. import duplicates
 from ..worker import Worker
 from .common import W, auth, job_summary
 
@@ -27,6 +28,13 @@ async def library_upgrades(w: Worker = Depends(W)):
 async def library_unplayed(w: Worker = Depends(W)):
     """Albums Crate filed over a month ago that you've never played in Plex, oldest first."""
     return await w.upgrades.unplayed()
+
+
+@router.get("/library/duplicates")
+async def library_duplicates(w: Worker = Depends(W)):
+    """Albums in the library more than once, each group's best copy first. "certain" is false when they only share
+    a name and could be different albums."""
+    return {"albums": duplicates.find(w.db.c, str(w.library.root), await w.upgrades.plays())}
 
 
 @router.post("/library/upgrade", status_code=201)

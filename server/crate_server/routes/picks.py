@@ -137,14 +137,25 @@ def hide_pick(pick_id: int, hidden: bool = True, w: Worker = Depends(W)):
     return {"id": pick_id, "hidden": hidden}
 
 
+def watch_report(request: Request, w: Worker) -> dict:
+    return {**w.watcher.status(), "enabled": request.app.state.settings.watch_enabled,
+            "auto_artists": w.watcher.auto_artists()}
+
+
 @router.get("/watch")
 def watch_status(request: Request, w: Worker = Depends(W)):
     """The new-release check: when it last ran, what it found, and progress while it runs."""
-    return {**w.watcher.status(), "enabled": request.app.state.settings.watch_enabled}
+    return watch_report(request, w)
+
+
+@router.get("/summary")
+def summary(w: Worker = Depends(W)):
+    """What the Sunday summary would say about the last seven days."""
+    return w.summary.week()
 
 
 @router.post("/watch/run", status_code=202)
 async def watch_run(request: Request, w: Worker = Depends(W)):
     """Checks your artists for new releases now, in the background."""
     w.watcher.start()
-    return {**w.watcher.status(), "enabled": request.app.state.settings.watch_enabled}
+    return watch_report(request, w)
